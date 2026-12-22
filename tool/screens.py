@@ -7,8 +7,10 @@ PALS = [1, 14, 2, 5, 8, 7]              # C64 colours of the palettes 0-5; 6 and
 SHIP, LOGO = 64, 73                     # columns of the drawings
 ENDING = 0x71D0                         # its music data
 
-TITLE = {3: ('logo', 0), 4: ('logo', 1), 5: ('logo', 2), 6: ('logo', 3), 9: ('ATARI 7800', 1), 13: ('PRESS FIRE TO START', 6),
+TITLE = {2: ('logo', 0), 3: ('logo', 1), 4: ('logo', 2), 5: ('logo', 3), 7: ('ATARI 7800', 1), 10: ('1 PLAYER ', 5), 12: ('2 PLAYERS', 3),
+         14: ('PRESS FIRE TO START', 6),
          17: ('C64 GAME: MANFRED TRENZ', 0), 18: ('GRAPHIX: ANDREAS ESCHER', 0), 19: ('MUZAK: RAMIRO VACA', 0), 20: ('CHRIS HUELSBECK', 0)}
+TITLE2 = {**TITLE, 10: ('1 PLAYER ', 3), 12: ('2 PLAYERS', 5)}
 OVER = {11: ('GAME OVER', 0)}
 
 
@@ -91,17 +93,18 @@ def build(r, size, ntsc):
     while not end[-1]:
         end.pop()
     tabs.append(bytes([empty] * 25) + bytes(row(s, 0) for s in end) + bytes([empty] * 26))
+    tabs.append(bytes((row(t[y][0], t[y][1]) if t[y][0] == 'logo' else row(middle(t[y][0]), t[y][1])) if y in t else empty for t in [TITLE2] for y in range(25)))
     last = 25 + len(end) + 1
     assert len(tabs[2]) >= last + 25 and len(tabs[2]) < 256 and len(recs) <= 64 and len(text) <= 0x700
     # tables with a fixed place, then the rest
-    head = 1 + 6 + 32 + 32 + 128
+    head = 1 + 8 + 32 + 32 + 128
     base = ORG + size + head
     pos, body = [], bytearray()
     for x in recs + tabs:
         pos.append(base + len(body))
         body += x
-    ptr = pos[-3:]
-    pos = (pos[:-3] + [0] * 64)[:64]
+    ptr = pos[-4:]
+    pos = (pos[:-4] + [0] * 64)[:64]
     ships = [PALS.index({6: 14, 10: 2}.get(c, c)) << 5 | 29 for c in r[0x818B:0x8193]]
     pal = bytearray(32)
     for i, c in enumerate(PALS):

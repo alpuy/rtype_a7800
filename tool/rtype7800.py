@@ -239,7 +239,7 @@ def level1(args, fill):
         ch.write(b, 0x8000)
         b[0x1B80:0x1B80 + len(tab)] = tab
     x = bytes.fromhex(eng['parts'])
-    for a in (0, 0x100, 0x300):
+    for a in (0, 0x100, 0x300, 0x400):
         A[0x380 + a:0x3C0 + a] = x[a:a + 0x40].ljust(0x40, b'\0')
     # data of the level
     A[0x0800:0x1000] = r[0x7e00:0x8600]
@@ -264,8 +264,7 @@ def level1(args, fill):
         A[BOSSES - 0x8000:0x4000] = x[:k]
         A[0x580:0x5C0] = x[k:k + 64]
         if n == 4:
-            A[0x780:0x7C0] = x[k + 64:k + 128]
-            A[0x3DD0:0x3ED0] = x[k + 128:]
+            A[0x3DD0:0x3ED0] = x[k + 64:]
     p.emit('B', B, 0x8000)
     x = bytes.fromhex(eng['sprites'])
     k = 0xC000 - SPRITES

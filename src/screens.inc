@@ -6,3 +6,4 @@ PLAY=$a000
 c0=$00ce
 level=$1c06
 newgame=$f05f
+players=$1ccf

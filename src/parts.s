@@ -71,3 +71,31 @@ explosion:                      ; slot X: 2447 wide, 244D high
         jmp @r
 @x:     rts
 bitrev: .byte $40+184+4,$40+184+3,$40+184+2,$40+184+1,$40+184+0,$40+184+7,$40+184+6,$40+184+5
+.segment "P3"
+; joystick and fire. In the turn of the second player both ports are read, so one joystick is enough
+stick:  lda SWCHA
+        lsr
+        lsr
+        lsr
+        lsr
+        sta JOYS                ; same order as the C64: up, down, left, right
+        ldx g2819
+        beq @1
+        lda SWCHA
+        and JOYS
+        sta JOYS
+@1:     txa
+        asl
+        tay
+        lda $09,y               ; left button
+        bmi @x
+        lda $08,y               ; right button: not this one
+        bmi @n
+        lda $0c,x               ; one button joystick
+        bpl @x
+@n:     dex
+        bpl @1
+        lda JOYS
+        ora #$10
+        sta JOYS
+@x:     rts

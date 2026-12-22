@@ -180,15 +180,6 @@ base:   ldy #18
         ldy #37
 @a:     ldx #18
         rts
-.segment "P3"
-begin:  jsr base
-@f:     lda zcur,x
-        sta first,y
-        dey
-        dex
-        bpl @f
-        clc
-        rts
 .segment "LOW"
 cols:   column 1,0,0
         column 1,1
@@ -197,4 +188,12 @@ cols:   column 1,0,0
         column 1,4
         column 3,1,2
         column 3,2
+        rts
+begin:  jsr base
+@f:     lda zcur,x
+        sta first,y
+        dey
+        dex
+        bpl @f
+        clc
         rts

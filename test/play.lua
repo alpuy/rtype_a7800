@@ -1,4 +1,4 @@
--- plays by itself and writes the state of the game. env: FRAMES, SNAPS, LOG=every n frames, POKE="frame:addr=value,..", GOD=1, LEVEL=index
+-- plays by itself and writes the state of the game. env: FRAMES, SNAPS, LOG=every n frames, POKE="frame:addr=value,..", GOD=1, LEVEL=index, PLAYERS=2
 local m=manager.machine
 local scr=m.screens[":screen"]
 local sp=m.devices[":maincpu"].spaces["program"]
@@ -20,7 +20,7 @@ local function image(name) local f=io.open(name,"wb"); local t={}; for a=0,0xfff
 local w=0
 emu.register_frame_done(function()
   -- the title: press the button; the pictures are counted from the start of the game
-  if (os.getenv("TITLE") or "")=="" and n<2 and r8(0x1ff0)==0xa5 then w=w+1; set("P1 Button 1",w%20>9) return end
+  if (os.getenv("TITLE") or "")=="" and n<2 and r8(0x1ff0)==0xa5 then w=w+1; if os.getenv("PLAYERS")=="2" then sp:write_u8(sym.players,1) end set("P1 Button 1",w%20>9) return end
   if n==0 and w==0 then return end
   n=n+1
   if pk[n] then for _,x in ipairs(pk[n]) do sp:write_u8(x[1],x[2]) end end
@@ -45,8 +45,9 @@ emu.register_frame_done(function()
   if dfrom and n>=dfrom and n<=dto then image(out..n..".ram") end
   if n%every==0 then
     if aimx then print("parts",r8(sym.g5dae),r8(sym.g5dae+1),r8(sym.g5dae+2)) end
-    print(string.format("f%5d step%6d late%5d lvl%d col%5d lives%d dead%d boss%d hp%d score%d%d%d%d%d%d weap%d/%d spr%d PC %04x S %02x",n,r8(sym.steps)+256*r8(sym.steps+1),r8(sym.drops)+256*r8(sym.drops+1),
+    print(string.format("f%5d step%6d late%5d lvl%d col%5d lives%d dead%d boss%d hp%d score%d%d%d%d%d%d weap%d/%d spr%d PC %04x S %02x%s",n,r8(sym.steps)+256*r8(sym.steps+1),r8(sym.drops)+256*r8(sym.drops+1),
       r8(sym.g0200),r8(sym.g0201)+256*(r8(sym.g0202)-0x9a),r8(sym.g281d),r8(sym.g0236),r8(sym.g024c),r8(sym.g58ec),r8(sym.g338b),r8(sym.g338b+1),r8(sym.g338b+2),r8(sym.g338b+3),r8(sym.g338b+4),r8(sym.g338b+5),
-      r8(sym.g33),r8(sym.WEAPON+2),r8(sym.zcur+9),m.devices[":maincpu"].state["PC"].value,m.devices[":maincpu"].state["SP"].value&255))
+      r8(sym.g33),r8(sym.WEAPON+2),r8(sym.zcur+9),m.devices[":maincpu"].state["PC"].value,m.devices[":maincpu"].state["SP"].value&255,
+      r8(sym.g2820)==0 and "" or string.format(" turn%d lives2 %d score2 %d%d%d%d%d%d done%d%d",r8(sym.g2819)+1,r8(sym.g281d+1),r8(sym.g338b+6),r8(sym.g338b+7),r8(sym.g338b+8),r8(sym.g338b+9),r8(sym.g338b+10),r8(sym.g338b+11),r8(sym.g281a),r8(sym.g281a+1))))
   end
 end)

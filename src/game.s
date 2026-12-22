@@ -36,6 +36,7 @@ bosson=$1ff2             ; per buffer: its boss can be kept (src/bosses.s)
 BKEEP=$BED0
 OPTIONS=$8380           ; src/parts.s, in bank A: 64 bytes in each page of characters
 EXPLO=$8480
+STICK=$8780
 COLLIDE=$DE28           ; src/collide.s
 INITV=$B800             ; src/init.s, in the bank of the sound
 BSPRITE=$BE30            ; src/sprites.s
@@ -118,6 +119,8 @@ pf=V+$c9
 late=V+$ca              ; the last NMI had no new picture
 bmax=V+$cb              ; 2: longest list of runs of each buffer
 cross=V+$cd
+owner=$73f0             ; whose variables are in use (src/init.s)
+players=V+$cf           ; 1 = two players (chosen in the title)
 lost=V+$ce              ; picture when the last step was lost
 l0hi=V+$d0              ; 19: pages of the lists of each buffer (src/sound.s)
 l1hi=V+$e3              ; 19
@@ -170,6 +173,7 @@ newgame:                        ; (src/screens.s has set the stack)
         jsr firstimage
         lda #FIRSTLIVES
         sta g281d
+        sta owner               ; (none yet)
         lda #0
         sta g0310
 startlevel:
@@ -178,6 +182,8 @@ startlevel:
         txs
         jsr loadlevel
         jsr G14FF
+        jsr sndb
+        jsr INITV+6             ; players
 restart:                        ; (the variables of the level are ready)
         jsr dmaoff
         ldx #3                  ; strips: the characters that change start again
@@ -295,17 +301,22 @@ main:   lda vsync
         beq @again
         lda #2
         jsr jingle
+        jsr dmaoff
+        jsr sndb
+        jsr INITV+9             ; has the other one to play this level?
+        bcs @again
         ldx g0200               ; next level
         cpx #8
         bcc @n
-        jsr dmaoff
-        jsr sndb
         jmp SCREENS+6           ; the end
 @n:     stx level
         lda #0
         sta g0232
         jmp startlevel
 @again: jsr dmaoff              ; the original starts at the checkpoint when it has been passed
+        jsr sndb
+        jsr INITV+12            ; perhaps it is the turn of the other player
+        jsr bank0_
         ldx g0200
         lda g0202
         cmp #$9a
@@ -645,28 +656,13 @@ tick:   jsr input
 @paused:
         rts
 
-input:  lda SWCHA
-        lsr
-        lsr
-        lsr
-        lsr
-        and #15                 ; same order as the C64: up, down, left, right
-        tax
-        lda $09                 ; left button (fire)
-        ora $08                 ; the right one also counts below
-        bmi @two
-        lda $0c                 ; one button joystick
-        bmi @no
-        bpl @f
-@two:   lda $09
-        bpl @no
-@f:     txa
-        jmp @s
-@no:    txa
-        ora #$10
-@s:     sta JOYS
-        ldx #$ff
-        lda $08
+input:  jsr STICK               ; src/parts.s
+        lda $08                 ; right button of the pad
+        ldx g2819
+        beq @p1
+        ora $0a
+@p1:    ldx #$ff
+        tay
         bmi @k
         lda SWCHB
         and #2

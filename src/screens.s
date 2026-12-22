@@ -10,6 +10,7 @@ CHBASE=$34
 OFFSET=$38
 CTRL=$3C
 INPTCTRL=$01
+SWCHA=$280
 SWCHB=$282
 CTLSWB=$283
 TIM1T=$294
@@ -45,8 +46,8 @@ xhi=$68
 .import __DATA_LOAD__
 last=__DATA_LOAD__              ; row at the top when the ending finishes
 rtablo=last+1                   ; rows of each screen
-rtabhi=last+4
-startx=last+7                   ; ships
+rtabhi=last+5
+startx=last+9                   ; ships
 shipy=startx+8
 speed=startx+16
 shipc=startx+24
@@ -94,6 +95,7 @@ cold:   lda #7
         lda #0
         sta SWCHB
         sta TIM1T
+sel=$73f1                       ; the choice is being changed
 title:  lda #$7f
         sta CTRL
         ldx #$ff
@@ -101,7 +103,9 @@ title:  lda #$7f
         ldx #0
         stx level
         jsr show
+        jsr chosen
 @l:     jsr frame
+        jsr choose
         jsr button
         bcc @l
         lda #0
@@ -248,6 +252,33 @@ show:   stx kind
         jsr point
         lda #$43                ; DMA, 320A
         sta CTRL
+        rts
+
+; one or two players: joystick up or down, or SELECT
+choose: lda SWCHB
+        and #2
+        beq @p
+        lda SWCHA
+        and #$30
+        cmp #$30
+        bne @p
+        lda #0
+        sta sel
+        rts
+@p:     lda sel
+        bne chosen
+        inc sel
+        lda players
+        eor #1
+        sta players
+chosen: ldx #0
+        lda players
+        beq @a
+        ldx #3
+@a:     lda rtablo,x
+        sta rows
+        lda rtabhi,x
+        sta rows+1
         rts
 
 vbl:    bit MSTAT
