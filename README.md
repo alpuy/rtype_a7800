@@ -3,15 +3,19 @@
 Conversor que parte de **tu propia copia** del disco de C64. El repositorio no contiene código,
 gráficos ni música del juego.
 
-## Estado: hito 1 (no es jugable todavía)
+## Estado: hito 2 (jugable en parte, sin sonido)
 
 | Parte | Estado |
 |---|---|
-| Extracción del disco (3 compresores) | Hecha: programa, 8 niveles y final |
-| Fondos, scroll y panel en MARIA | Hechos en 7 niveles; falta el 3 (la nave gigante) |
-| Nave movible | Hecha, sin colisiones |
-| Enemigos, disparos, Force, jefes, título | Pendiente |
+| Extracción del disco (3 compresores) | Hecha |
+| Escenarios de 7 niveles | Hechos: estrellas, circuito, paralaje y segundo juego de caracteres como en el C64 |
+| Nave, disparos, Force, enemigos, colisiones, puntos, vidas | Funcionan: es el código original reubicado |
+| Jefes | Aparecen; faltan partes hechas con sprites (cabeza interior del jefe 1) |
+| Nivel 3 (la nave gigante) | Pendiente: se salta |
+| Título, final, dos jugadores, pausa | Pendiente |
 | Música y efectos | Pendiente: el cartucho es mudo |
+
+Probado solo en MAME, con un jugador automático; no en una consola real.
 
 ## Uso
 
@@ -20,15 +24,17 @@ python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78
 ```
 
 Solo hace falta Python 3. Vale para la edición "Beastie Boys" de 3 discos (`R-TYPE+` y `LEVEL 01`-`09`).
-Cartucho: SuperGame de 128 KB con 16 KB de RAM en `$4000`.
+Cartucho: SuperGame de 512 KB con 16 KB de RAM en `$4000`.
 
-Controles: palanca = mover, botón = scroll rápido, SELECT = nivel siguiente.
+Controles: palanca = mover, botón 1 = disparar (mantener = rayo), botón 2 o SELECT = lanzar o recoger la Force.
 
 ## Desarrollo
 
-- `src/viewer.s`: motor. Tras cambiarlo, añade `--assemble` (requiere `cc65`).
-- `test/run.sh`: ejecuta la ROM en MAME con un guion de teclas y guarda capturas.
-- `test/check.py`: compara capturas de los 7 niveles con el mapa extraído, píxel a píxel.
+- `src/game.s`: motor. Tras cambiarlo, añade `--assemble` (requiere `cc65`).
+- `test/play.sh`: juega solo en MAME y guarda capturas, estado o memoria.
+- `test/lists.py`: compara las listas de fondo de un volcado de memoria con lo que muestra el C64 según sus datos.
+- `test/anim.py`: comprueba los caracteres animados de un volcado.
+- `tool/viewer7800.py`, `src/viewer.s`, `test/check.py`: visor de niveles del hito 1 y su prueba píxel a píxel.
 
-Documentos: [análisis del juego](docs/01-analisis-c64.md) y [motor y plan](docs/02-motor-y-plan.md).
+Documentos: [análisis del juego](docs/01-analisis-c64.md) , [motor del visor](docs/02-motor-y-plan.md) y [versión jugable](docs/03-version-jugable.md).
 La técnica general está en [GiannaSis_A7800](https://github.com/alpuy/GiannaSis_A7800).

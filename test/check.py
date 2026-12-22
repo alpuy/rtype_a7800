@@ -1,5 +1,5 @@
 """Compares MAME screenshots of every level with the picture expected from the extracted map.
-  python3 test/check.py R-Type_C64_EN.zip rtype.a78        (needs mame, numpy and pillow)
+  python3 test/check.py R-Type_C64_EN.zip viewer.a78       (needs mame, numpy and pillow)
 """
 import glob, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +8,7 @@ from PIL import Image
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(H, '..', 'tool'))
 import levels, unpack
-from rtype7800 import LEVELS
+from viewer7800 import LEVELS
 TOP = 12                        # first map line in a MAME screenshot
 FRAMES = (200, 430, 660, 890)      # before the end of the shortest level at full speed
 

@@ -1,140 +1,242 @@
-"""R-Type (C64) -> Atari 7800, milestone 1 (graphics engine with the real levels).
+"""R-Type (C64) -> Atari 7800
 
   python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78 [--assemble]
+
+--assemble builds src/game.s again (needs ca65/ld65); otherwise tool/engine.json is used.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
-import unpack
+from concurrent.futures import ProcessPoolExecutor
+import charanim
+import gamecode
+import gfx
 import levels
+import unpack
+from reasm import Item
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, '..', 'src')
 ENGINE = os.path.join(HERE, 'engine.json')
-LEVELS = (1, 2, 4, 5, 6, 7, 8)          # level 3 has no map: the game draws the giant ship with code
+LEVELS = (1, 2, 4, 5, 6, 7, 8)          # level 3 has no map: the game builds the giant ship with code
 NTSC = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]   # nearest colours
+ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F)
+# entry points of the original code: jump tables at the start of every section
+JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
+BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
 
 
-def assemble():
-    src = os.path.join(HERE, '..', 'src')
+def holes(pools):
+    return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, 0xE000)],
+                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, 0xC000)],
+                B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, 0xC000)])
+
+
+def program(base, r, n, pools):
+    return gamecode.build(base, r, n, ENTRY, holes(pools), JUMPS)
+
+
+def write_inc(p, text):
+    """addresses for the engine: gXXXX = where the variable of address XXXX is now"""
+    out = ['; written by tool/rtype7800.py --assemble']
+    for a in sorted(set(re.findall(r'\bg([0-9a-f]{4})\b', text))):
+        out.append('g%s=$%04x' % (a, p.amap(int(a, 16))))
+    for s, l in JUMPS.items():
+        for i, a in enumerate(l):
+            out.append('G%04X=$%04x' % (a, BASEOF[s] + 3 * i))
+    out.append('LEVELRT=$%04x' % (BASEOF['A'] + 9))
+    out.append('G0B64=$%04x' % (BASEOF['F'] + 24))
+    out += ['L7AD4=$%04x' % p.amap(0x7ad4), 'L7ACB=$%04x' % p.amap(0x7acb), 'SHAPES=$9B80', 'JOYS=$%04x' % gamecode.JOY, 'KEYS=$%04x' % gamecode.KEY,
+            'WEAPON=$%04x' % (p.stubaddr[0x3b99] - 1), 'RESTORE=$%04x' % p.stubaddr[0x2068], 'PLAYER=$%04x' % p.player,
+            'LEVELVARS=$%04x' % gamecode.LEVELVARS, 'SHD00=$%04x' % gamecode.SHADOW, 'SPTR=$%04x' % (gamecode.SHADOW - 8)]
+    for a in (0x10, 0x15, 0x27):
+        out.append('SHD%02X=$%04x' % (a, gamecode.SHADOW + a))
+    open(os.path.join(SRC, 'game.inc'), 'w').write('\n'.join(out) + '\n')
+
+
+def assemble(p):
+    text = open(os.path.join(SRC, 'game.s')).read()
+    write_inc(p, text)
     with tempfile.TemporaryDirectory() as t:
-        o, b, lab = (os.path.join(t, x) for x in ('v.o', 'v.bin', 'v.lab'))
-        subprocess.run(['ca65', '-g', os.path.join(src, 'viewer.s'), '-o', o], check=True)
-        subprocess.run(['ld65', '-C', os.path.join(src, 'viewer.cfg'), o, '-o', b, '-Ln', lab], check=True)
+        o, b, lab = (os.path.join(t, x) for x in ('g.o', 'g.bin', 'g.lab'))
+        subprocess.run(['ca65', '-g', 'game.s', '-o', o], check=True, cwd=SRC)
+        subprocess.run(['ld65', '-C', 'game.cfg', o, '-o', b, '-Ln', lab], check=True, cwd=SRC)
         syms = {}
         for ln in open(lab):
             _, a, n = ln.split()
             if '@' not in n:
                 syms[n[1:]] = int(a, 16)
+        for ln in (text + open(os.path.join(SRC, 'game.inc')).read()).split('\n'):
+            x = re.match(r'(\w+)=(V\+)?(\$[0-9a-fA-F]+|\d+)\b', ln)       # variables, for the tests
+            if x:
+                v = int(x[3][1:], 16) if x[3][0] == '$' else int(x[3])
+                syms[x[1]] = v + (0x1C00 if x[2] else 0)
         json.dump(dict(code=open(b, 'rb').read().hex(), symbols=syms), open(ENGINE, 'w'))
 
 
-def put_chars(bank, page, chars):
-    """MARIA wants line 7 in the first page and line 0 in the last one"""
-    for c, d in enumerate(chars):
-        for y in range(8):
-            bank[(page + 7 - y) * 256 + c] = d[y]
+def put(buf, page, x, data):
+    """8 lines of one column: MARIA wants line 7 in the first page"""
+    for y in range(8):
+        buf[(page + 7 - y) * 256 + x] = data[y]
 
 
-def level_bank(base, r, n):
-    lv = levels.convert_level(base, r, n)
-    b = bytearray(0x4000)
-    put_chars(b, 0, lv['chars'])
-    b[0x800:0x800 + len(lv['map'])] = lv['map']
-    p = 0x3000
-    for y, runs in enumerate(lv['rows']):
-        b[0x2e00 + y], b[0x2e13 + y] = p & 255, (p >> 8) + 0x80
-        for w, q in runs + [[31, levels.BLANK]] * 2:
-            b[p] = q << 5 | (32 - w)
-            p += 1
-    assert p <= 0x4000
-    c1, c2 = lv['common']
-    cols = []
-    for q in range(7):
-        cols += [c1, c2, lv['pals'][q] if q < len(lv['pals']) else 0]
-    cols += [11, 14, 15]                # ship: sprite multicolours and light blue
-    b[0x2e26:0x2e3e] = bytes(NTSC[c] for c in cols)
-    end = min(lv['last'] + 1, levels.COLS) - levels.WIN + 1
-    b[0x2e3e:0x2e40] = end.to_bytes(2, 'little')
-    return b, lv
-
-
-def fixed_bank(base):
-    b = bytearray(0x4000)
-    # ship = sprites $44 (above) and $45 (below); 24 lines around the join
-    lines = [bytes(base[0x8e53 + s * 64 + y * 3:][:3]) for s in (4, 5) for y in range(21)]
-    used = [y for y, d in enumerate(lines) if any(d)]
-    top = min(max(used[0], used[-1] - 23), 18)
-    assert used[-1] - used[0] < 24
-    for y in range(24):
-        for x in range(3):
-            b[(7 - y % 8) * 256 + y // 8 * 3 + x] = lines[top + y][x]
-    # status panel
+def panel(base):
+    """characters of the status panel, their lists (for $2680) and colours"""
     scr = base[0x8b63:0x8b63 + 240]
     col = [base[0x5f61 + c] & 15 for c in scr]
-    assert max(scr) < 128
     chars = [levels.convert_char(base[0x9d53 + c * 8:][:8], 8) for c in range(128)]
     for c, k in set(zip(scr, col)):
         chars[c] = levels.convert_char(chars[c], k)
-    put_chars(b, 0x18, chars)
     pals = sorted({k & 7 for c, k in zip(scr, col) if levels.uses3(chars[c])})
-    assert len(pals) <= 8
-    mask = [255] * 256
+    assert len(pals) <= 7
+    mask = [127] * 256
     for c, k in zip(scr, col):
         if levels.uses3(chars[c]):
             mask[c] = 1 << pals.index(k & 7)
-    b[0x2900:0x29f0] = scr
-    p = 0x1040
+    out = bytearray(12)
     for y in range(6):
         row = scr[y * 40:y * 40 + 40]
-        blank = [not any(d) for d in chars] + [True] * 128
-        b[0x1000 + y], b[0x1006 + y] = p & 255, 0xC0 + (p >> 8)
+        a = 0x2680 + len(out)
+        out[y], out[6 + y] = a & 255, a >> 8
         x = 0
-        for w, q in levels.make_runs(row, blank, mask, 7):
-            if q != levels.BLANK:
-                a = 0x2900 + 0xC000 + y * 40 + x
-                b[p:p + 5] = bytes([a & 255, 0x60, a >> 8, q << 5 | (32 - w), x * 4])
-                p += 5
+        for w, q in levels.make_runs(row, [False] * 256, mask, 7):
+            a = gamecode.PANEL + y * 40 + x
+            out += bytes([a & 255, 0x60, a >> 8, q << 5 | (32 - w), x * 4])
             x += w
-        p += 2
-    assert p < 0x1800
+        out += b'\0\0'
+    assert len(out) <= 0xF0, len(out)
     cols = []
     for q in range(8):
         cols += [15, 11, pals[q] if q < len(pals) else 0]
-    b[0x100c:0x1024] = bytes(NTSC[c] for c in cols)
-    return b
+    return chars, scr, out, bytes(NTSC[c] for c in cols)
+
+
+def common_chunks(base):
+    c = gfx.Chunks([0xC0, 0xD0, 0xE0])
+    for s in gfx.common_shapes(base).values():
+        for x in gfx.chunks(s):
+            assert c.add(x)
+    return c
+
+
+def level(args):
+    base, r, rng, n = args
+    end = max(b for a, b in rng if a >= 0xe000) if isinstance(rng[0], tuple) else rng[2][1]
+    bg = gfx.background(r, base, n)
+    com = common_chunks(base)
+    pages = [0x90, 0xA0, 0xB0]
+    tab, ch, lost, bad = gfx.sprites(base, r, end, pages, com)
+    if ch.n <= 172 and n != 1:          # the last pool is free for code
+        tab, ch, lost, bad = gfx.sprites(base, r, end, pages[:2], com)
+    pools = len(ch.pages)
+    p = program(base, r, n, pools)
+    chars, scr, plist, pcol = panel(base)
+    A, B, C, D = (bytearray(0x4000) for _ in range(4))
+    # characters: 0-127 panel, 192-255 shots and explosions
+    for b in (A, B):
+        for c in range(128):
+            put(b, 0, c, chars[c])
+        for c in range(0xC5, 256):
+            d = base[0x8c53 + (c - 192) * 8:][:8]
+            colour = 9 if c in (0xC5, 0xCB) or 0xDE <= c < 0xEE else 1
+            put(b, 0, c, levels.convert_char(d, colour))
+        put(b, 0, 0xC0, levels.convert_char(r[0x86ac + 0xB2 * 8:][:8], r[0x8cac + 0xB2]))      # the green ball of level 4
+        ch.write(b, 0x8000)
+        b[0x1B80:0x1B80 + len(tab)] = tab
+    # data of the level
+    A[0x0800:0x1000] = r[0x7e00:0x8600]
+    t = bytearray(r[0x7ac0:0x7e3a])
+    for a in (0x7ac0, 0x7ac5, 0x7ac7, 0x7ac9, 0x7acb, 0x7ad2, 0x7ad4):
+        v = r[a] | r[a + 1] << 8
+        if 0x7e00 <= v < 0x8600:
+            t[a + 1 - 0x7ac0] += gamecode.DELTA
+        else:
+            assert a not in (0x7ad2, 0x7ad4), hex(v)
+    if p.boss_rt:
+        v = p.target(p.boss_rt)
+        t[0x7acd - 0x7ac0], t[0x7ace - 0x7ac0] = v & 255, v >> 8
+    for a in (0x7d04, 0x7d80, 0x7dfc):
+        for i in range(62):
+            t[a - 0x7ac0 + i] = (t[a - 0x7ac0 + i] + gamecode.DELTA) & 255
+    A[0x1800:0x1800 + len(t)] = t
+    p.emit('A', A, 0x8000)
+    p.emit('B', B, 0x8000)
+    # map by columns
+    m = bg['map']
+    for x in range(levels.COLS):
+        for y in range(levels.ROWS):
+            C[x * 19 + y] = m[y * levels.COLS + x]
+    C[0x2800:0x2800 + len(p.ram)] = p.ram
+    C[0x2B00:0x2C00] = r[0x8d6c:0x8e6c]
+    h = bytearray(0x60)
+    h[0:24] = bytes(NTSC[c] for q in bg['pals'] for c in q)
+    h[24:40] = bytes(q << 5 for q in bg['spal'])
+    h[40:56] = bytes(q << 5 for q in bg['gpal'])
+    h[56], h[57] = r[0x13da + n - 1], r[0x13e2 + n - 1]
+    v = r[0x207c + 2 * (n - 1)] | r[0x207d + 2 * (n - 1)] << 8
+    v = p.target(v) if v else 0
+    h[58], h[59] = v & 255, v >> 8
+    h[60] = gamecode.VARBASE + len(p.ram) - gamecode.LEVELVARS
+    h[62:86] = pcol
+    C[0x2C00:0x2C60] = h
+    C[0x2C60:0x2C60 + len(plist)] = plist
+    C[0x2E00:0x2E00 + 240] = scr
+    code, state = charanim.build(n, r, base, bg['at'], p.amap, levels.convert_char)
+    C[charanim.ORG - 0x8000:charanim.ORG - 0x8000 + len(code)] = code
+    C[charanim.STATE - 0x8000:charanim.STATE - 0x8000 + 48] = state
+    # strips and runs
+    D[0:0x2000] = bg['pool']
+    at = [[] for _ in range(levels.COLS)]
+    for y, line in enumerate(bg['runs']):
+        for x, w, q, s in line:
+            at[x].append(bytes([y, s & 255, 0x40 + (s >> 8) * 8, q << 5 | (32 - w)]))
+    s = b''.join(bytes([len(l)]) + b''.join(l) for l in at)
+    assert len(s) <= 0x2000, 'runs: %d' % len(s)
+    D[0x2000:0x2000 + len(s)] = s
+    F = bytearray(0x4000)
+    com.write(F, 0xC000)
+    p.emit('F', F, 0xC000)
+    print('level %d: %d copies of animated characters, %d bytes' % (n, sum(map(len, bg['at'].values())), len(code)))
+    info = ('level %d: %d runs, at most %d and %d DMA cycles per line, %.1f%% recoloured, %d sprite pieces, free A %d B %d F %d%s'
+            % (n, bg['count'], *bg['worst'], 100 * bg['lost'] / bg['cells'], ch.n, *(p.sections[k].free() for k in 'ABF'),
+               ', shapes left out: %d%s' % (len(lost), ' USED: %s' % bad if bad else '') if lost else ''))
+    return bytes(A + B + C + D), bytes(F), info
 
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(args) != 2:
         raise SystemExit(__doc__)
-    if '--assemble' in sys.argv:
-        assemble()
-    eng = json.load(open(ENGINE))
+    only = [int(c) for c in os.environ.get('ONLY', '')] or LEVELS       # for quick tests
     files = unpack.load(args[0])
     base = unpack.main_image(files)
-    rom = b''
-    for n in LEVELS:
-        r, _ = unpack.level_image(files, n, base)
-        b, lv = level_bank(base, r, n)
-        print('level %d: %d columns, DMA max %d cycles, %.1f%% of the cells recoloured'
-              % (n, lv['last'] + 1, lv['dma'], 100 * lv['lost'] / lv['cells']))
-        rom += b
-    f = fixed_bank(base)
+    imgs = {n: unpack.level_image(files, n, base) for n in LEVELS}
+    if '--assemble' in sys.argv:
+        assemble(program(base, imgs[1][0], 1, 3))
+    eng = json.load(open(ENGINE))
+    rom = bytearray(0x80000)
+    fixed, last = None, b''
+    with ProcessPoolExecutor() as ex:
+        for n, (b, f, info) in zip(only, ex.map(level, [(base, *imgs[n], n) for n in only])):
+            print(info)
+            rom[(n - 1) * 0x10000:n * 0x10000 if n < 8 else 0x7C000] = b if n < 8 else b[:0xC000]
+            if n == 8:
+                last = b[0xC000:]
+            assert fixed in (None, f), 'the fixed bank depends on the level'
+            fixed = f
+    # level 3 is missing: its banks (8-11) hold the strips of level 8, which would fall in the fixed bank
+    rom[0x2C000:0x2C000 + len(last)] = last
+    f = bytearray(fixed)
     code = bytes.fromhex(eng['code'])
-    # engine: $E000-$FFFF, except the panel screen codes
-    assert not any(code[0x900:0x9f0]), 'engine too long'
-    scr = f[0x2900:0x29f0]
-    f[0x2000:0x4000] = code
-    f[0x2900:0x29f0] = scr
-    rom += f
-    assert len(rom) == 0x20000
+    f[0x3040:0x4000] = code
+    rom[0x7C000:0x80000] = f
     h = bytearray(128)
     h[0] = 1
     h[1:17] = b'ATARI7800'.ljust(16, b'\0')
-    h[17:49] = b'R-Type (C64) milestone 1'.ljust(32, b'\0')
+    h[17:49] = b'R-Type (C64)'.ljust(32, b'\0')
     h[49:53] = len(rom).to_bytes(4, 'big')
     h[54] = 0x02 | 0x04                 # SuperGame + 16 KB RAM at $4000
     h[55] = 1

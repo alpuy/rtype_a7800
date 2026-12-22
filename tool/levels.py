@@ -50,19 +50,19 @@ def level_chars(base, r):
     return ch, col
 
 
-def make_runs(row, blank, mask, npal):
+def make_runs(row, blank, mask, npal, longest=31):
     """greedy runs [length, palette]; a char without colour 3 looks the same in every palette"""
     out, x, end = [], 0, len(row)
     while x < end:
         e = x
-        while e < end and e - x < 31 and blank[row[e]]:
+        while e < end and e - x < longest and blank[row[e]]:
             e += 1
         if e - x >= 4 or e == end:
             out.append([e - x, BLANK])
             x = e
             continue
         s, m = x, (1 << npal) - 1
-        while x < end and x - s < 31 and m & mask[row[x]]:
+        while x < end and x - s < longest and m & mask[row[x]]:
             if x > s and x + 4 <= end and all(blank[c] for c in row[x:x + 4]):
                 break
             m &= mask[row[x]]
@@ -71,7 +71,7 @@ def make_runs(row, blank, mask, npal):
     return out
 
 
-def limit_runs(row, runs, mask):
+def limit_runs(row, runs, mask, maxrun=MAXRUN, longest=31):
     """merge neighbours (cheapest first) until every window fits the DMA budget"""
     def cost(a, b, q):
         return sum(not mask[c] >> q & 1 for c in row[a:b])
@@ -83,12 +83,12 @@ def limit_runs(row, runs, mask):
         bad = set()
         for x0 in range(len(row) - WIN + 1):
             i = [i for i, (w, q) in enumerate(runs) if q != BLANK and st[i] < x0 + WIN and st[i] + w > x0]
-            if len(i) > MAXRUN:
+            if len(i) > maxrun:
                 bad.update(i)
         best = None
         for i in bad:
             j = i + 1
-            if j not in bad or runs[i][0] + runs[j][0] > 31:
+            if j not in bad or runs[i][0] + runs[j][0] > longest:
                 continue
             a, mid, b = st[i], st[j], st[j] + runs[j][0]
             old = cost(a, mid, runs[i][1]) + cost(mid, b, runs[j][1])
