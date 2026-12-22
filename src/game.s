@@ -32,6 +32,12 @@ ANIMST=$BFD0
 EXTRA=$1f20              ; jump to bank A, or RTS
 anim=$1f00               ; its variables; +0 = steps done
 FIRSTLIVES=3
+MUSREQ=$1f50             ; src/sound.s
+FXREQ=$1f51
+JTIME=$1f7c              ; time left of a jingle
+SNDBANK=8
+PLAY=$8000
+MKDLL=$8003
 
 ; ---- scratch zero page (used by the original only inside one routine)
 p=$da
@@ -213,11 +219,17 @@ restart:                        ; (the variables of the level are ready)
         lda #0
         sta owed
         sta want
-        jsr mkdll
+        lda #SNDBANK
+        sta $8000
+        jsr MKDLL
+        lda bank
+        sta $8000
         jsr draw                ; both buffers
         jsr swapb
         jsr draw
         jsr swapb
+        lda #3                  ; music of the level
+        jsr music
         jsr dmaon
 
 main:   lda vsync
@@ -248,6 +260,8 @@ main:   lda vsync
         jsr tick
         lda over
         beq @k
+        lda #1
+        jsr jingle
         ldx #0
         stx level
         jmp newgame
@@ -271,6 +285,8 @@ main:   lda vsync
         sta intro
         lda g0310
         beq @again
+        lda #2
+        jsr jingle
         ldx g0200               ; next level
         cpx #8
         bcc @n
@@ -340,8 +356,25 @@ dmaon:  bit MSTAT
 gameover:
         lda #1
         sta over
-sound:
-music:  rts
+sound:  clc                     ; the player (src/sound.s) sees the request in the next picture
+        adc #1
+        sta FXREQ
+        rts
+music:  clc
+        adc #1
+        sta MUSREQ
+        rts
+jingle: jsr music               ; tune A for 8 seconds; the player keeps the time, and moves the ship if the level is finished
+        lda #1
+        sta JTIME
+@a:     jsr draw
+        jsr swapb
+        inc ready
+@c:     lda ready
+        bne @c
+        lda JTIME
+        bne @a
+        rts
 
 ; ---- banks. Level L uses the banks 4L (A), 4L+1 (B), 4L+2 (C), 4L+3 (D)
 setbank:                        ; X = 0-3
@@ -1725,56 +1758,6 @@ put:    cpx #ROWS
 cx:     rts
 
 ; ---- display list lists: 21 blank lines, 19 zones, 2 blank lines (NMI), 6 rows of the panel, NMI, blank
-mkdll:  ldy #0
-        ldx #15
-        jsr blankz
-        ldx #4
-        jsr blankz
-        ldx #0
-@m:     lda #$27                ; 8 lines, holey DMA
-        jsr both
-        lda l0hi,x
-        sta DLL0,y
-        lda l1hi,x
-        sta DLL1,y
-        iny
-        lda l0lo,x
-        sta DLL0,y
-        lda l0lo,x
-        sta DLL1,y
-        iny
-        inx
-        cpx #ROWS
-        bne @m
-        ldx #$82
-        jsr blankz
-        ldx #0
-@p:     lda #7
-        jsr both
-        lda PANLIST+6,x
-        jsr both
-        lda PANLIST,x
-        jsr both
-        inx
-        cpx #6
-        bne @p
-        ldx #$87
-        jsr blankz
-        ldx #15
-        jsr blankz
-        ldx #15
-        jsr blankz
-        rts
-blankz: txa
-        jsr both
-        lda #>BLKLIST
-        jsr both
-        lda #<BLKLIST
-both:   sta DLL0,y
-        sta DLL1,y
-        iny
-        rts
-
 setpal: ldy #0
 @l:     lda regpal,x
         sta $21,y
@@ -1842,12 +1825,17 @@ nmi:    pha
         lda #0
         sta want
         inc hasc
+        bne @na                 ; the characters can wait for the next picture
 @nw:    lda steps
         cmp anim
         beq @na
         inc anim
         jsr animate
-@na:
+@na:    lda #SNDBANK
+        sta $8000
+        jsr PLAY
+        lda bank
+        sta $8000
         pla
         sta t0
         pla
@@ -1876,6 +1864,5 @@ l1hi:   lists 1,1
 rowtab: .repeat 96,i
         .byte i/5
         .endrepeat
-BLKLIST: .byte 0,0
 .segment "VEC"
         .word nmi,reset,irq

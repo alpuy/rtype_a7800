@@ -154,7 +154,7 @@ def tiles(r, base, n):
             for i in range(4):
                 assert t[9 * COLS + 340 + i] == 0x124 + i
                 t[9 * COLS + 340 + i] = 0x400 + i
-                ch[0x400 + i], col[0x400 + i] = ch[0x124 + i], col[0x124 + i]
+                ch[0x400 + i], col[0x400 + i] = ch[0x124 + i], 0x0E
     if n in (1, 4):                     # stars, not the pattern of the file
         first = ANIM[n][0]
         for c in ANIM[n]:

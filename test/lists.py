@@ -13,7 +13,8 @@ raw, m, ch, _, anim = gfx.tiles(r, base, n)
 d = open(sys.argv[2], 'rb').read()
 S = json.load(open(os.path.join(H, '..', 'tool', 'engine.json')))['symbols']
 wrong = changed = seen = 0
-cam = d[S['g0201']] + 256 * (d[S['g0202']] - 0x9a) - 39
+near = d[S['rcol']] + 256 * d[S['rcol'] + 1] - 41         # (the game's own counter goes on when the map has stopped)
+cam = near + (d[S['cam']] - near + 128) % 256 - 128
 for b in (d[S['shown']],):           # the buffer on the screen: the other one may be half drawn
     pos = d[S['bpos'] + b]
     # column of the left border: nearest to the camera with the same low bits

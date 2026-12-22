@@ -49,5 +49,5 @@ carácter del mapa (`$1FF1`): solo el hueco debe borrar un tramo.
 
 ## Pendiente
 
-Nivel 3, título, final, sonido por POKEY, partes de los jefes hechas con sprites, velocidad en zonas cargadas.
+Nivel 3, título, final, velocidad en zonas cargadas. El sonido y los jefes: [04](04-sonido-y-jefes.md).
 En el nivel 4 un 15 % de las celdas cambia de color y en el 5 un 6,9 %.

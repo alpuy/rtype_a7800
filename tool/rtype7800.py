@@ -15,6 +15,7 @@ import charanim
 import gamecode
 import gfx
 import levels
+import pokey
 import unpack
 from reasm import Item
 
@@ -74,7 +75,39 @@ def assemble(p):
             if x:
                 v = int(x[3][1:], 16) if x[3][0] == '$' else int(x[3])
                 syms[x[1]] = v + (0x1C00 if x[2] else 0)
-        json.dump(dict(code=open(b, 'rb').read().hex(), symbols=syms), open(ENGINE, 'w'))
+        snd = os.path.join(t, 's.bin')
+        subprocess.run(['ca65', 'sound.s', '-o', o], check=True, cwd=SRC)
+        subprocess.run(['ld65', '-C', 'sound.cfg', o, '-o', snd], check=True, cwd=SRC)
+        json.dump(dict(code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+
+
+def sound(rom, images, code):
+    """banks 8-10: the player in all of them, and the tunes shared out"""
+    head = 7 * 11 + 1 + 2 * pokey.EFFECTS
+    banks = [pokey.Packer(0x8000 + len(code) + head) for _ in range(3)]
+    room = 0x4000 - len(code) - head
+    # (entry, voices of the tune); the short ones are the same in all the levels
+    jobs = [(i, pokey.tune(images[0], i)) for i in range(3)]
+    jobs += [(3 + n - 1, pokey.tune(im, 3)) for n, im in zip(LEVELS, images)]
+    size = {e: len(pokey.Packer(0).add_tune(t)[1]) for e, t in jobs}
+    table = bytearray(head)
+    for e, t in sorted(jobs, key=lambda j: -size[j[0]]):
+        b = min((i for i in range(3) if len(banks[i].data) + size[e] <= room), key=lambda i: room - len(banks[i].data) - size[e])
+        starts, _ = banks[b].forget().add_tune(t)       # (a dictionary for each one: together they pack worse)
+        table[7 * e] = 8 + b
+        for x, a in enumerate(starts):
+            table[7 * e + 1 + 2 * x:7 * e + 3 + 2 * x] = a.to_bytes(2, 'little')
+    b = min(range(3), key=lambda i: len(banks[i].data))
+    table[77] = 8 + b
+    banks[b].forget()
+    for i in range(pokey.EFFECTS):
+        a = banks[b].stream(pokey.records(pokey.effect(images[0], i), False), b'\xC1')
+        table[78 + 2 * i:80 + 2 * i] = a.to_bytes(2, 'little')
+    for i, k in enumerate(banks):
+        d = code + table + k.data
+        assert len(d) <= 0x4000, 'the music does not fit'
+        rom[(8 + i) * 0x4000:(8 + i) * 0x4000 + len(d)] = d
+    print('sound: %d effects, free %s' % (pokey.EFFECTS, ' '.join(str(room - len(k.data)) for k in banks)))
 
 
 def put(buf, page, x, data):
@@ -237,12 +270,13 @@ def main():
     code = bytes.fromhex(eng['code'])
     f[0x3040:0x4000] = code
     rom[0x7C000:0x80000] = f
+    sound(rom, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']))
     h = bytearray(128)
     h[0] = 1
     h[1:17] = b'ATARI7800'.ljust(16, b'\0')
     h[17:49] = b'R-Type (C64)'.ljust(32, b'\0')
     h[49:53] = len(rom).to_bytes(4, 'big')
-    h[54] = 0x02 | 0x04                 # SuperGame + 16 KB RAM at $4000
+    h[54] = 0x02 | 0x04 | 0x40          # SuperGame + 16 KB RAM at $4000 + POKEY at $0450
     h[55] = 1
     h[100:128] = b'ACTUAL CART DATA STARTS HERE'
     open(args[1], 'wb').write(bytes(h) + rom)
