@@ -16,6 +16,7 @@ import gamecode
 import gfx
 import levels
 import pokey
+import screens
 import ship
 import unpack
 from reasm import Item
@@ -101,16 +102,27 @@ def assemble(p):
             return open(out, 'rb').read()[:-1].hex()
         l3 = part('level3', p3, {})
         spr = part('sprites', p, dict(SHAPES=0x9B80, MAXZ=160 - 6))
-        json.dump(dict(level3=l3, sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+        json.dump(dict(level3=l3, screens=part('screens', p, dict(BLKLIST=0x1FFE)), sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
 
 
-def sound(rom, free, images, code):
+def sound(rom, free, images, code, ending, scode):
     """the player, in the second half of bank 11; every voice of a tune and the effects, where there is room"""
-    head = 9 * 11 + 3 * pokey.EFFECTS
+    head = 9 * 12 + 3 * pokey.EFFECTS
     at = SOUNDBANK * 0x4000 + 0x2000
     assert all(free[at:at + len(code) + head])
     for i in range(at, at + len(code) + head):
         free[i] = 0
+    # the screens
+    data, texts, gfx = screens.build(ending, len(scode), NTSC)
+    data = bytearray(scode + data)
+    data[len(scode) - 2:len(scode)] = (screens.ORG + len(scode) + texts).to_bytes(2, 'little')
+    a = SOUNDBANK * 0x4000 + screens.ORG - 0x8000
+    assert at + len(code) + head <= a and screens.ORG + len(data) <= 0xB000, 'screens: %x' % (screens.ORG + len(data))
+    rom[a:a + len(data)] = data
+    free[a:a + 0x1400] = bytes(0x1400)                  # up to $B7FF
+    for x, d in gfx.items():
+        for y in range(8):
+            rom[a + 0xC00 + 256 * (7 - y) + x] = d[y]
     # places: (first, size) inside a bank
     places = []
     for m in re.finditer(rb'\x01{100,}', bytes(free)):
@@ -121,9 +133,11 @@ def sound(rom, free, images, code):
                 places.append((a, z - a))
             a = z
     k = pokey.Packer(rom, places)
+    last = bytearray(images[0])
+    last[screens.ENDING:0x8000] = ending[screens.ENDING:0x8000]
     table = bytearray()
     # the short ones are the same in all the levels
-    for t in [pokey.tune(images[0], i) for i in range(3)] + [pokey.tune(im, 3) for im in images]:
+    for t in [pokey.tune(images[0], i) for i in range(3)] + [pokey.tune(im, 3) for im in images] + [pokey.tune(last, 0, screens.ENDING)]:
         for x, v in enumerate(t[0]):
             b, a = k.voice(pokey.records(v[:t[1]], x == 0), pokey.records(v[t[1]:], x == 0))
             table += bytes([b, a & 255, a >> 8])
@@ -335,7 +349,8 @@ def main():
     code = bytes.fromhex(eng['code'])
     f[0x3040:0x4000] = code
     rom[0x7C000:0x80000] = f
-    sound(rom, free, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']))
+    sound(rom, free, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']),
+          unpack.level_image(files, 9, base)[0], bytes.fromhex(eng['screens']))
     h = bytearray(128)
     h[0] = 1
     h[1:17] = b'ATARI7800'.ljust(16, b'\0')

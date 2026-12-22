@@ -13,7 +13,7 @@ channels 3 and 4 (64 kHz). An effect takes channel 4, as in the original it take
 """
 from math import pi, sin
 
-from music import Player
+from music import DATA, Player
 
 CLOCK = 985248 / 2 ** 24                                    # Hz per unit of the SID's frequency (PAL)
 MACHINE = 1789772.5
@@ -173,9 +173,9 @@ class Packer:
         return start
 
 
-def tune(image, n):
+def tune(image, n, data=DATA):
     """states of the three voices, and the tick to go back to"""
-    p = Player(image)
+    p = Player(image, data)
     m = p.m
     p.tune(n)
     env, out, seen, back = [Envelope() for _ in range(3)], [[], [], []], {}, None

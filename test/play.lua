@@ -17,7 +17,11 @@ local seed=tonumber(os.getenv("SEED") or "7")
 local function set(k,v) if fields[k] then fields[k]:set_value(v and 1 or 0) end end
 local dir=0
 local function image(name) local f=io.open(name,"wb"); local t={}; for a=0,0xffff do t[#t+1]=string.char(r8(a)) end; f:write(table.concat(t)); f:close() end
+local w=0
 emu.register_frame_done(function()
+  -- the title: press the button; the pictures are counted from the start of the game
+  if (os.getenv("TITLE") or "")=="" and n<2 and r8(0x1ff0)==0xa5 then w=w+1; set("P1 Button 1",w%20>9) return end
+  if n==0 and w==0 then return end
   n=n+1
   if pk[n] then for _,x in ipairs(pk[n]) do sp:write_u8(x[1],x[2]) end end
   if (os.getenv("GOD") or "")~="" then sp:write_u8(sym.g1190,0); sp:write_u8(sym.g1190+1,0x70) end
@@ -33,6 +37,9 @@ emu.register_frame_done(function()
     local h=aim2-aim1; local t=math.floor(n/3)%(2*h+2); if t>h then t=2*h+1-t end
     sp:write_u8(sym.zx,aimx); sp:write_u8(sym.zx+1,0); sp:write_u8(sym.zy,aim1+t)
   end
+  -- PAUSE="frame,frame": the button of the console
+  for f in (os.getenv("PAUSE") or ""):gmatch("%d+") do local k=n-tonumber(f); if k>=0 and k<6 then
+    for _,p in pairs(m.ioport.ports) do for nm,fl in pairs(p.fields) do if nm:find("Pause") and not nm:find("P1") then fl:set_value(k<5 and 1 or 0) end end end end end
   if sn[n] then idx=idx+1; scr:snapshot(string.format("%s_%03d.png",out,idx)) end
   if n==dump then image(out..".ram") end
   if dfrom and n>=dfrom and n<=dto then image(out..n..".ram") end

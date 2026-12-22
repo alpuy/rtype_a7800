@@ -28,7 +28,7 @@ Los canales 3 y 4 son de 8 bits: por encima de 1 kHz el error de afinación pued
 | 2 | Ojo en la fila 9: 8 impactos (`$95DA`) mientras está abierto. El mapa se para pero su contador sigue |
 | 4 | Tres partes, cada una con su vida (`$5DAE`-`$5DB0`) |
 | 5 | 192 puntos de vida |
-| 8 | Lanza un objeto de 3x3 caracteres; aquí es un sprite de `EXTRA`. Después vuelve el nivel 1: falta el final |
+| 8 | Lanza un objeto de 3x3 caracteres; aquí es un sprite de `EXTRA`. Después viene el final |
 
 Los niveles 6 y 7 no tienen jefe.
 

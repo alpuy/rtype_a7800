@@ -29,6 +29,7 @@ CHDR=$AC00              ; +0 24 colours, +24 sprite palettes, +40 glyph palettes
 DRUN=$A000
 ANIMATE=$AF00           ; changes the characters (tool/charanim.py)
 ANIMST=$BFD0
+pheld=$1ff1
 BSPRITE=$BE30            ; src/sprites.s
 l0lo=$8380              ; addresses of the lists of the zones (in bank A, columns 128-184 of a page of characters)
 l0hi=$8393
@@ -45,6 +46,7 @@ FXREQ=$1f51
 JTIME=$1f7c              ; time left of a jingle
 SNDBANK=11
 PLAY=$A000
+SCREENS=$A400            ; src/screens.s
 MKDLL=$A003
 
 ; ---- scratch zero page (used by the original only inside one routine)
@@ -142,42 +144,9 @@ wdt=$1ef5
         jmp forcerow
 reset:  sei
         cld
-        lda #7
-        sta INPTCTRL
-        lda #$7f
-        sta CTRL
-        ldx #$ff
-        txs
-        lda #0
-        sta OFFSET
-        sta BACKGRND
-        ldx #$40
-@z:     sta $00,x
-        inx
-        bne @z
-        tax
-@r:     sta $1800,x
-        sta $1900,x
-        sta $1a00,x
-        sta $1b00,x
-        sta $1c00,x
-        sta $1d00,x
-        sta $1e00,x
-        sta $1f00,x
-        sta $2200,x
-        sta $2300,x
-        sta $2400,x
-        sta $2500,x
-        sta $2600,x
-        sta $2700,x
-        sta $6600,x
-        inx
-        bne @r
-        lda #$14                ; two button joystick
-        sta CTLSWB
-        lda #0
-        sta SWCHB
-        sta TIM1T
+        lda #SNDBANK
+        sta $8000
+        jmp SCREENS             ; title; it goes on at newgame
 newgame:
         jsr dmaoff
         ldx #$ff
@@ -267,11 +236,10 @@ main:   lda vsync
         jsr tick
         lda over
         beq @k
-        lda #1
-        jsr jingle
-        ldx #0
-        stx level
-        jmp newgame
+        jsr dmaoff
+        lda #SNDBANK
+        sta $8000
+        jmp SCREENS+3
 @k:     lda g0232
         beq @c
         lda g0233
@@ -297,7 +265,10 @@ main:   lda vsync
         ldx g0200               ; next level
         cpx #8
         bcc @n
-        ldx #0
+        jsr dmaoff
+        lda #SNDBANK
+        sta $8000
+        jmp SCREENS+6           ; the end
 @n:     stx level
         lda #0
         sta g0232
@@ -707,6 +678,8 @@ shift:  ldx #0                  ; screen one column to the left
 ; ---- game step
 tick:   jsr input
         ldx #0
+        lda g024e
+        bne @paused
         jsr setbank
         jsr SCROLLV
         lda g024c
@@ -719,8 +692,6 @@ tick:   jsr input
         sta $24+$C3
         jsr G32CD
         jsr G33A5
-        lda g024e
-        bne @paused
         lda g0232
         bne @nos
         ldx #1
@@ -751,11 +722,6 @@ tick:   jsr input
         sta bitf
 @x:     rts
 @paused:
-        lda JOYS
-        and #$10
-        bne @x
-        lda #0
-        sta g024e
         rts
 
 input:  lda SWCHA
@@ -786,7 +752,17 @@ input:  lda SWCHA
         bne @kk
 @k:     ldx #$ef                ; SPACE: launch or call the Force
 @kk:    stx KEYS
-        rts
+        lda SWCHB               ; PAUSE of the console
+        and #8
+        cmp pheld
+        beq @kx
+        sta pheld
+        tax
+        bne @kx
+        lda g024e
+        eor #1
+        sta g024e
+@kx:    rts
 
 ; the original moves one pixel every second picture and copies the screen every 8 pixels
 scroll: dec g36a8

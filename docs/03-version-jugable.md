@@ -49,5 +49,5 @@ carácter del mapa (`$1FF1`): solo el hueco debe borrar un tramo.
 
 ## Pendiente
 
-Nivel 3, título, final, velocidad en zonas cargadas. El sonido y los jefes: [04](04-sonido-y-jefes.md).
+Dos jugadores. El sonido y los jefes: [04](04-sonido-y-jefes.md). Nivel 3, velocidad, título y final: [05](05-nivel-3-velocidad-y-pantallas.md).
 En el nivel 4 un 15 % de las celdas cambia de color y en el 5 un 6,9 %.

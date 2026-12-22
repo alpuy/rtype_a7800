@@ -31,7 +31,7 @@ half=S+45
 SHIP=$1dd0                      ; x, y of the sprites
 .import __DATA_LOAD__
 TUNES=__DATA_LOAD__             ; 3 voices: bank, address
-FXTAB=TUNES+9*11                ; bank, address
+FXTAB=TUNES+9*12                ; bank, address
 HERE=11
 fetch=$1f80                     ; code
 rec=fetch+fcode_end-fcode       ; 3 bytes read by it

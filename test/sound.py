@@ -7,10 +7,16 @@ import pokey
 import unpack
 
 files = unpack.load(sys.argv[1])
-image = bytes(unpack.level_image(files, int(sys.argv[3]), unpack.main_image(files))[0])
-v, back = pokey.tune(image, 3)
+base = unpack.main_image(files)
+image = bytearray(unpack.level_image(files, min(int(sys.argv[3]), 8), base)[0])
+if sys.argv[3] == '9':                  # the ending
+    a = 0x71D0
+    image[a:0x8000] = unpack.level_image(files, 9, base)[0][a:0x8000]
+    v, back = pokey.tune(bytes(image), 0, a)
+else:
+    v, back = pokey.tune(bytes(image), 3)
 runs = open(sys.argv[2]).read().split('tune\n')
-run = [ln.split() for ln in max(runs, key=len).splitlines()]
+run = [ln.split() for ln in max(runs, key=lambda r: len({ln.split()[1] for ln in r.splitlines()})).splitlines()]
 
 
 def ctl(c):

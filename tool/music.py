@@ -7,11 +7,11 @@ DATA = 0x6D40
 
 
 class Player:
-    def __init__(self, image):
+    def __init__(self, image, data=DATA):
         self.m = m = bytearray(image[:0x10000].ljust(0x10000, b'\0'))
         self.sid = bytearray(25)
         for i in range(22):                                 # table of tables, relative to its own address
-            v = (m[DATA + 2 * i] | m[DATA + 2 * i + 1] << 8) + DATA
+            v = (m[data + 2 * i] | m[data + 2 * i + 1] << 8) + data
             m[0x6388 + 2 * i], m[0x6389 + 2 * i] = v & 255, v >> 8 & 255
         m[0x63B4] = 0x2C
         m[0x6386] = 0
