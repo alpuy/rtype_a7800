@@ -10,6 +10,7 @@ local pk={} ; for f,a,v in (os.getenv("POKE") or ""):gmatch("(%d+):(%x+)=(%x+)")
 local every=tonumber(os.getenv("LOG") or "100"); local dump=tonumber(os.getenv("DUMP") or "0")
 local sym=dofile(os.getenv("SYMS"))
 local dfrom,dto=(os.getenv('DUMPS') or ''):match('(%d+)-(%d+)'); dfrom,dto=tonumber(dfrom),tonumber(dto)
+local aimx,aim1,aim2=(os.getenv('AIM') or ''):match('(%d+):(%d+):(%d+)'); aimx,aim1,aim2=tonumber(aimx),tonumber(aim1),tonumber(aim2)
 local n,idx=0,0
 local r8=function(a) return sp:read_u8(a) end
 local seed=tonumber(os.getenv("SEED") or "7")
@@ -27,10 +28,16 @@ emu.register_frame_done(function()
     set("P1 Button 1",c<60 and c%6<3 or c>=70 and c<150)
     set("P1 Button 2",n%300<5)
   end
+  -- AIM="x:y1:y2": when the map stops, the ship goes up and down there
+  if aimx and (sp:read_u8(sym.g024c)~=0 or sp:read_u8(sym.g0221)==0 and sp:read_u8(sym.g0202)>=0x9b) then
+    local h=aim2-aim1; local t=math.floor(n/3)%(2*h+2); if t>h then t=2*h+1-t end
+    sp:write_u8(sym.zx,aimx); sp:write_u8(sym.zx+1,0); sp:write_u8(sym.zy,aim1+t)
+  end
   if sn[n] then idx=idx+1; scr:snapshot(string.format("%s_%03d.png",out,idx)) end
   if n==dump then image(out..".ram") end
   if dfrom and n>=dfrom and n<=dto then image(out..n..".ram") end
   if n%every==0 then
+    if aimx then print("parts",r8(sym.g5dae),r8(sym.g5dae+1),r8(sym.g5dae+2)) end
     print(string.format("f%5d step%6d late%5d lvl%d col%5d lives%d dead%d boss%d hp%d score%d%d%d%d%d%d weap%d/%d spr%d PC %04x S %02x",n,r8(sym.steps)+256*r8(sym.steps+1),r8(sym.drops)+256*r8(sym.drops+1),
       r8(sym.g0200),r8(sym.g0201)+256*(r8(sym.g0202)-0x9a),r8(sym.g281d),r8(sym.g0236),r8(sym.g024c),r8(sym.g58ec),r8(sym.g338b),r8(sym.g338b+1),r8(sym.g338b+2),r8(sym.g338b+3),r8(sym.g338b+4),r8(sym.g338b+5),
       r8(sym.g33),r8(sym.WEAPON+2),r8(sym.zcur+9),m.devices[":maincpu"].state["PC"].value,m.devices[":maincpu"].state["SP"].value&255))

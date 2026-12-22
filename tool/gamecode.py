@@ -99,6 +99,7 @@ CUT = [(0x4848, 0x487f, []),            # animation of a character
        (0x57e0, 0x57f7, 'BOSSCOL'),     # colours of the boss
        (0x22e3, 0x22e6, 'DESTROY'),     # characters of the map that change
        (0x19b1, 0x19b3, 'CREATE'),
+       (0x2c10, 0x2c19, 'FORCEROW'),    # row of the Force
        (0x57fa, 0x5855, 'RTS')]         # sprites of the boss
 # the same for the routines of each level: cuts (character animation), variables, tables, extra entry points,
 # tables of addresses in page 3 (moved to page $23) and tables of code addresses (lo, hi, count)

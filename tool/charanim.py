@@ -12,7 +12,7 @@ P = 0xDA                # zero page saved by the NMI (2 bytes)
 CONV = [sum(3 << q for q in (0, 2, 4, 6) if b >> q & 3) for b in range(256)]
 OPS = dict(lda=0xAD, sta=0x8D, ldaz=0xA5, staz=0x85, ldai=0xA9, ldxi=0xA2, ldyi=0xA0, ldx=0xAE, stx=0x8E, ldy=0xAC, sty=0x8C, ldax=0xBD,
            stax=0x9D, ldyx=0xBC, lsr=0x4E, asl=0x0E, ror=0x6E, rol=0x2E, inc=0xEE, dec=0xCE, decx=0xDE, cmp=0xCD, cmpi=0xC9, cpxi=0xE0,
-           cpx=0xEC, sbci=0xE9, sbcx=0xFD, sbc=0xED, adci=0x69, andi=0x29, eori=0x49, ora=0x0D, jmp=0x4C, jsr=0x20, lsra=0x4A, asla=0x0A, tax=0xAA,
+           cpx=0xEC, sbci=0xE9, sbcx=0xFD, sbc=0xED, adci=0x69, adcx=0x7D, andi=0x29, eori=0x49, ora=0x0D, jmp=0x4C, jsr=0x20, lsra=0x4A, asla=0x0A, tax=0xAA,
            txa=0x8A, tay=0xA8, inx=0xE8, dex=0xCA, sec=0x38, clc=0x18, rts=0x60, staiy=0x91, ldaiy=0xB1, andx=0x3D, oram=0x0D, andm=0x2D,
            beq=0xF0, bne=0xD0, bcc=0x90, bcs=0xB0, bpl=0x10, bmi=0x30, pha=0x48, pla=0x68)
 ONE = {'lsra', 'asla', 'tax', 'txa', 'tay', 'inx', 'dex', 'sec', 'clc', 'rts', 'pha', 'pla'}
@@ -21,12 +21,14 @@ REL = {'beq', 'bne', 'bcc', 'bcs', 'bpl', 'bmi'}
 
 
 class Asm:
+    org = ORG
+
     def __init__(self):
         self.b, self.lab, self.fix = bytearray(), {}, []
 
     def __call__(self, op, v=None):
         if op in REL and isinstance(v, int):
-            self.b += bytes([OPS[op], v - (ORG + len(self.b) + 2)])
+            self.b += bytes([OPS[op], v - (self.org + len(self.b) + 2)])
             return
         self.b.append(OPS[op])
         if op in ONE:
@@ -41,11 +43,11 @@ class Asm:
         self.b += v.to_bytes(n, 'little')
 
     def far(self, op, v):
-        self({'beq': 'bne', 'bcs': 'bcc'}[op], ORG + len(self.b) + 5)
+        self({'beq': 'bne', 'bcs': 'bcc'}[op], self.org + len(self.b) + 5)
         self('jmp', v)
 
     def label(self, n):
-        self.lab[n] = ORG + len(self.b)
+        self.lab[n] = self.org + len(self.b)
 
     def table(self, n, d):
         self.label(n)
@@ -58,7 +60,7 @@ class Asm:
                 v, add = v
             a = self.lab[v] + add
             if rel:
-                d = a - (ORG + o + 1)
+                d = a - (self.org + o + 1)
                 assert -128 <= d < 128, v
                 self.b[o] = d & 255
             else:
@@ -313,6 +315,113 @@ def stars(a, at, first, count, amap, fade):
         a.table('conv', CONV)
 
 
+BALLS = 0x1F40          # 8 x, 8 y
+
+
+def tail(a, amap):
+    """level 1: the 8 balls of the tail of the boss turn, one place every two steps, while it is quiet"""
+    PH, C = RAM + 31, RAM + 36
+    a('lda', amap(0x221))
+    a('ora', amap(0x249))
+    a('bne', 'notail')
+    a('lda', amap(0x8652))
+    a('ora', amap(0x8653))
+    a('beq', 'notail')
+    a('dec', C)
+    a('bne', 'notail')
+    a('ldai', 2)
+    a('sta', C)
+    a('ldx', PH)
+    a('inx')
+    a('cpxi', 48)
+    a('bcc', 'ph')
+    a('ldxi', 0)
+    a.label('ph')
+    a('stx', PH)
+    a.label('notail')
+    a('ldx', PH)
+    a('stx', amap(0x0c))
+    for i in range(8):
+        a('ldax', ('ballx', 48 * i))
+        a('sta', BALLS + i)
+        a('ldax', ('bally', 48 * i))
+        a('sta', BALLS + 8 + i)
+
+
+# ---- code in bank A, over routines of the original that are not used there: more sprites for the bosses
+def extra(n, r, amap, eng):
+    """(address in the level image, code, shapes)"""
+    e, a = eng['symbols'], Asm()
+    if n == 1:
+        a.org = 0x8528 + 0xA00
+        x, y, m, c = amap(0x3ec) + 3, amap(0x398) + 3, amap(0x40f) + 3, amap(0x3c9) + 3
+        a('lda', amap(0x3a6) + 3)
+        a('cmpi', 0xF5)
+        a('bne', 'out')
+        a('ldxi', 7)
+        a.label('ball')
+        a('stx', e['cnt'])
+        a('lda', y)
+        a('clc')
+        a('adcx', BALLS + 8)
+        a('sta', e['ky'])
+        a('ldai', 0xFD)
+        a('sta', e['kshape'])
+        a('lda', c)
+        a('sta', e['kpal'])
+        a('lda', x)
+        a('clc')
+        a('adcx', BALLS)
+        a('sta', e['kx'])
+        a('lda', m)
+        a('andi', 8)
+        a('bcc', 'nc')
+        a('eori', 8)
+        a.label('nc')
+        a('cmpi', 1)
+        a('lda', e['kx'])
+        a('jsr', e['sprite'])
+        a('ldx', e['cnt'])
+        a('dex')
+        a('bpl', 'ball')
+        a.label('out')
+        a('rts')
+        g = r[0x997f:0x997f + 20]
+        shape = b''.join(bytes([sum(2 << q for q in (0, 2, 4, 6) if g[2 * i] >> (4 + q // 2) & 1),
+                                sum(2 << q for q in (0, 2, 4, 6) if g[2 * i] >> (q // 2) & 1), 0]) for i in range(10))
+        return 0x8528, 0x8600, a.done(), {0xFD: shape + bytes(33)}
+    if n == 8:                          # the thing that it throws: 3 x 3 characters
+        a.org = 0x814c + 0xA00
+        a('lda', amap(0x8324))
+        a('beq', 'out')
+        a('lda', amap(0x831d))
+        a('clc')
+        a('adci', 0xFD)
+        a('sta', e['kshape'])
+        a('ldai', 50 + 8 * 8)
+        a('sta', e['ky'])
+        a('ldai', 1)
+        a('sta', e['kpal'])
+        a('lda', amap(0x8325))
+        a('clc')
+        a('adci', 1)                    # left column + 3
+        a('asla')
+        a('asla')
+        a('asla')
+        a('ora', amap(0x20c))           # carry = X over 255
+        a('jmp', e['sprite'])
+        a.label('out')
+        a('rts')
+        swap = [sum((0, 3, 1, 2)[b >> q & 3] << q for q in (0, 2, 4, 6)) for b in range(256)]
+        sh = {}
+        for f in range(3):
+            p = (r[0x831e + f] | r[0x8321 + f] << 8) - 0xC000 + 0x86ac
+            order = [r[0x8326 + i] - 0xAA for i in range(9)]
+            sh[0xFD + f] = bytes(swap[r[p + 8 * order[y // 8 * 3 + c] + y % 8]] for y in range(21) for c in range(3))
+        return 0x814c, 0x82b4, a.done(), sh
+    return None
+
+
 STARS = (3, 7, 10, 4, 6, 8)             # characters where they start
 
 
@@ -321,15 +430,18 @@ def star_state():
     s[8:14] = bytes(2 * v for v in (7, 4, 3, 5, 6, 2))
     s[16:22] = bytes(4 * v for v in STARS)
     s[28] = 0xA7
+    s[31], s[36] = 0x1C, 2              # tail of the boss
     return s
 
 
-def build(n, r, base, at, amap, convert):
+def build(n, r, base, at, amap, convert, eng):
     """at: character -> places in the strips. Returns (code, state)"""
     a, data, state = Asm(), [], bytearray(48)
     if n in (1, 4):
         state = star_state()
         first = 0xAF if n == 1 else 0xB3
+        if n == 1:
+            tail(a, amap)
         stars(a, at, first, 0xC0 - first, amap, bytes(base[0x9f83:0x9f83 + 0x88]) if n == 1 else None)
     elif n in (2, 6, 7):
         roll(a, at, [0x80, 0x84, 0x88, 0x8C] if n == 6 else [0xB4, 0xB8, 0xBC], n != 6, amap(0x221))
@@ -352,49 +464,23 @@ def build(n, r, base, at, amap, convert):
             f = []
             for k in range(6):
                 p, q = r[0x95db + k] | r[0x95e1 + k] << 8, r[0x95e7 + k] | r[0x95ed + k] << 8
-                f.append([convert(r[(p if i < 4 else q) + 8 * (i & 3):][:8], r[0x937b + (0x24 if i < 4 else 0x3D) + i]) for i in range(8)])
+                f.append([convert(r[(p if i < 4 else q) + 8 * (i & 3):][:8], 0x0E if i < 4 else r[0x937b + 0x3D + i]) for i in range(8)])
             state[3] = 5
-            # four cells of the screen change too: their characters go up 36 by 36 (X = how many times)
-            a('stx', RAM + 6)
-            a('lda', 0x6000 + 9 * 40 + 17)
-            a('ldxi', 0)
-            a.label('d')
-            a('cmpi', 0x24 + 0x24)
-            a('bcc', 'e')
-            a('sec')
-            a('sbci', 0x24)
-            a('inx')
-            a('bne', 'd')
-            a.label('e')
-            a('cpxi', 6)
-            a.far('bcs', 'end')
-            a('cpxi', 0)
-            a.far('beq', 'e0')
-            g = [[convert(r[0xE000 + 8 * (0x24 * (k + 1) + i):][:8], 0x0E if k else r[0x937b + 0x24 + i]) for i in range(4)] for k in range(6)]
-            data = frames(a, 'bb', at, [0x400 + i for i in range(4)], g, 'end')
-            a('rts')
-            a.label('e0')
-            a('lda', RAM + 4)
-            a('beq', 'e1')
-            a('ldai', 0)
-            a('sta', RAM + 4)
-            a('ldai', 255)              # back to the first characters
-            a('sta', RAM + 3)
-            a.label('e1')
-            a('ldx', RAM + 6)
-            data += frames(a, 'a', at, ids, f, 'enda')
-        a('rts')
-    elif n == 8:                        # the mouth of the boss
-        a('ldx', amap(0x831d))
-        f = [r[0x831e + i] | r[0x8321 + i] << 8 for i in range(3)]
-        data = frames(a, 'a', at, [0xAA + i for i in range(9)],
-                      [[convert(r[p + 8 * i:p + 8 * i + 8], r[0x8cac + 0xAA + i]) for i in range(9)] for p in f], 'enda')
-        state[3] = 255
+            data = frames(a, 'a', at, ids, f, 'enda')
         a('rts')
     else:
         a('rts')
+    if n == 1:
+        w = lambda t, i: r[t + i] | r[t + 8 + i] << 8
+        data = [('ballx', b''.join(bytes(2 * v for v in r[w(0x95fd, i):][:48]) for i in range(8))),
+                ('bally', b''.join(bytes(r[w(0x960d, i):][:48]) for i in range(8)))]
     for k, d in data:
         a.table(k, d)
     code = a.done()
     assert len(code) <= END - ORG, 'level %d: character animation of %d bytes' % (n, len(code))
-    return code, bytes(state)
+    x = extra(n, r, amap, eng)
+    state = bytearray(state)
+    state[32:35] = bytes([0x4C, x[0] & 255, (x[0] >> 8) + 0x0A]) if x else b'\x60\0\0'
+    if x:
+        assert len(x[2]) <= x[1] - x[0]
+    return code, bytes(state), x

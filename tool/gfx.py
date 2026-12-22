@@ -329,11 +329,13 @@ def common_shapes(base):
     return s
 
 
-def sprites(base, r, end, pages, common):
+def sprites(base, r, end, pages, common, new=()):
     """returns the table of the 192 shapes (3 x lo, 3 x hi) and the chunks of the level"""
     c = Chunks(pages)
     shapes = {0x80 + i: r[a:a + 63] for i, a in enumerate(range(0xe000, end, 64))}
+    shapes.update(new)
     _, used = used_shapes(r)
+    used |= set(new)
     names = [s for s in sorted(shapes) if s in used]
     inside = set(r[0x7e3a:0x8700]) | set(r[0x8700:0x9a00])
     names += [s for s in sorted(shapes) if s not in used and s in inside]

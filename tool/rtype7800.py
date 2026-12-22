@@ -23,7 +23,7 @@ SRC = os.path.join(HERE, '..', 'src')
 ENGINE = os.path.join(HERE, 'engine.json')
 LEVELS = (1, 2, 4, 5, 6, 7, 8)          # level 3 has no map: the game builds the giant ship with code
 NTSC = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]   # nearest colours
-ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F)
+ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F, FORCEROW=0xF052)
 # entry points of the original code: jump tables at the start of every section
 JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
 BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
@@ -124,13 +124,15 @@ def common_chunks(base):
 
 def level(args):
     base, r, rng, n = args
+    eng = json.load(open(ENGINE))
     end = max(b for a, b in rng if a >= 0xe000) if isinstance(rng[0], tuple) else rng[2][1]
     bg = gfx.background(r, base, n)
     com = common_chunks(base)
     pages = [0x90, 0xA0, 0xB0]
-    tab, ch, lost, bad = gfx.sprites(base, r, end, pages, com)
+    new = (charanim.extra(n, r, lambda v: 0, eng) or [{}])[-1]        # shapes drawn by code in the C64
+    tab, ch, lost, bad = gfx.sprites(base, r, end, pages, com, new)
     if ch.n <= 172 and n != 1:          # the last pool is free for code
-        tab, ch, lost, bad = gfx.sprites(base, r, end, pages[:2], com)
+        tab, ch, lost, bad = gfx.sprites(base, r, end, pages[:2], com, new)
     pools = len(ch.pages)
     p = program(base, r, n, pools)
     chars, scr, plist, pcol = panel(base)
@@ -184,7 +186,9 @@ def level(args):
     C[0x2C00:0x2C60] = h
     C[0x2C60:0x2C60 + len(plist)] = plist
     C[0x2E00:0x2E00 + 240] = scr
-    code, state = charanim.build(n, r, base, bg['at'], p.amap, levels.convert_char)
+    code, state, more = charanim.build(n, r, base, bg['at'], p.amap, levels.convert_char, eng)
+    if more:
+        A[more[0] - 0x7600:more[0] - 0x7600 + len(more[2])] = more[2]
     C[charanim.ORG - 0x8000:charanim.ORG - 0x8000 + len(code)] = code
     C[charanim.STATE - 0x8000:charanim.STATE - 0x8000 + 48] = state
     # strips and runs

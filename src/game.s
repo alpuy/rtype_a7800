@@ -29,6 +29,7 @@ CHDR=$AC00              ; +0 24 colours, +24 sprite palettes, +40 glyph palettes
 DRUN=$A000
 ANIMATE=$AF00           ; changes the characters (tool/charanim.py)
 ANIMST=$BFD0
+EXTRA=$1f20              ; jump to bank A, or RTS
 anim=$1f00               ; its variables; +0 = steps done
 FIRSTLIVES=3
 
@@ -124,6 +125,7 @@ wdt=$1ef5
         jmp bosscol
         jmp destroy
         jmp create
+        jmp forcerow
 reset:  sei
         cld
         lda #7
@@ -701,8 +703,7 @@ tick:   jsr input
         inc steps
         bne @st
         inc steps+1
-@st:    jsr phase
-        dec bitn
+@st:    dec bitn
         bpl @x
         lda #5
         sta bitn
@@ -719,19 +720,6 @@ tick:   jsr input
         lda #0
         sta g024e
         rts
-
-phase:  lda $40                 ; level 1: phase of the head inside the boss, one step every 2 pictures
-        inc flash
-        lda flash
-        lsr
-        bcs @x
-        ldx $40
-        inx
-        cpx #48
-        bcc @s
-        ldx #0
-@s:     stx $40
-@x:     rts
 
 input:  lda SWCHA
         lsr
@@ -828,6 +816,21 @@ destroy:
         jsr change
         ldx t4
 chx:    rts
+; X = row of the Force; the original reads outside its table when it is over the first one
+forcerow:
+        lda $2c+$c3
+        sec
+        sbc #$32
+        bcs @k
+        lda #0
+@k:     cmp #ROWS*8
+        bcc @l
+        lda #ROWS*8-1
+@l:     lsr
+        lsr
+        lsr
+        tax
+        rts
 ; a green ball at ($E2),y (level 4)
 create: sta ($e4),y
         stx t4
@@ -1513,6 +1516,7 @@ cell:   sta q+1
 actors: lda g024c
         beq @en
         jsr boss
+        jsr EXTRA               ; other parts of the boss (tool/charanim.py)
 @en:    ldx #14
 @e:     lda g044c,x
         beq @n
