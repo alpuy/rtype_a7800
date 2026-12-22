@@ -13,7 +13,7 @@ CONV = [sum(3 << q for q in (0, 2, 4, 6) if b >> q & 3) for b in range(256)]
 OPS = dict(lda=0xAD, sta=0x8D, ldaz=0xA5, staz=0x85, ldai=0xA9, ldxi=0xA2, ldyi=0xA0, ldx=0xAE, stx=0x8E, ldy=0xAC, sty=0x8C, ldax=0xBD,
            stax=0x9D, ldyx=0xBC, lsr=0x4E, asl=0x0E, ror=0x6E, rol=0x2E, inc=0xEE, dec=0xCE, decx=0xDE, cmp=0xCD, cmpi=0xC9, cpxi=0xE0,
            cpx=0xEC, sbci=0xE9, sbcx=0xFD, sbc=0xED, adci=0x69, adcx=0x7D, andi=0x29, eori=0x49, ora=0x0D, jmp=0x4C, jsr=0x20, lsra=0x4A, asla=0x0A, tax=0xAA,
-           txa=0x8A, tay=0xA8, inx=0xE8, dex=0xCA, sec=0x38, clc=0x18, rts=0x60, staiy=0x91, ldaiy=0xB1, andx=0x3D, oram=0x0D, andm=0x2D,
+           txa=0x8A, tay=0xA8, inx=0xE8, dex=0xCA, sec=0x38, clc=0x18, rts=0x60, staiy=0x91, ldaiy=0xB1, ldaby=0xB9, adc=0x6D, andx=0x3D, oram=0x0D, andm=0x2D,
            beq=0xF0, bne=0xD0, bcc=0x90, bcs=0xB0, bpl=0x10, bmi=0x30, pha=0x48, pla=0x68)
 ONE = {'lsra', 'asla', 'tax', 'txa', 'tay', 'inx', 'dex', 'sec', 'clc', 'rts', 'pha', 'pla'}
 TWO = {'ldaz', 'staz', 'ldai', 'ldxi', 'ldyi', 'cmpi', 'cpxi', 'sbci', 'adci', 'andi', 'eori', 'staiy', 'ldaiy'}
@@ -72,44 +72,78 @@ def where(at, c, row):
     return [0x4000 + (s >> 8) * 0x800 + (7 - row) * 256 + (s & 255) for s in at.get(c, ())]
 
 
-def roll(a, at, groups, right, moving):
-    """groups of 4 characters that turn one pixel of the 7800 (two of the C64) every 6 steps"""
-    when = [0, 2, 4] if len(groups) == 3 else [0, 1, 3, 4]
-    a('lda', moving)
-    a.far('beq', 'still')
-    a('ldx', RAM + 1)
-    a('inx')
-    a('cpxi', 6)
-    a('bcc', 'ph')
-    a('ldxi', 0)
-    a.label('ph')
-    a('stx', RAM + 1)
-    for k, g in enumerate(groups):
-        a('cpxi', when[k])
-        a('bne', 'n%d' % k)
-        a('jsr', 'g%d' % k)
-        a('jmp', 'still')
-        a.label('n%d' % k)
+PREV, ACC, TURN, STEP, DONE, FLAG = RAM + 10, RAM + 11, RAM + 12, RAM + 13, RAM + 14, RAM + 47    # FLAG: 1 in the levels with parallax
+
+
+def roll(a, at, r, groups, right, shown, bpos):
+    """The background of 4 x n characters turns while the ground scrolls: one pixel of the C64 every 3 steps, and the ground one
+    every 2. Here all of it turns at once, together with the ground: 2 pixels of the 7800 for every 3 of the ground. So a
+    background that turns against the scroll never goes back. TURN = first pixel shown of the 16 that repeat."""
+    a('ldai', 0)
+    a('sta', DONE)
+    a('ldy', shown)
+    a('ldaby', bpos)
+    a('tay')
+    a('sec')
+    a('sbc', PREV)
+    a('sty', PREV)
+    a('cmpi', 8)                        # a life starts
+    a('bcs', 'none')
+    a('asla')
+    a('beq', 'none')
+    a('clc')
+    a('adc', ACC)
+    a('sta', ACC)
+    if right:
+        a('jmp', 'turn')
+    else:                               # in the same direction: the turn goes between two moves of the ground
+        a('ldy', RAM)
+        a('sty', STEP)
+        a('cmpi', 6)
+        a('bcs', 'turn')
+        a('bcc', 'out')
+    a.label('none')
+    if not right:
+        a('lda', RAM)
+        a('sec')
+        a('sbc', STEP)
+        a('cmpi', 2)
+        a('bcs', 'turn')
+    a.label('out')
     a('jmp', 'still')
-    for k, g in enumerate(groups):
-        a.label('g%d' % k)
+    a.label('turn')
+    a('ldx', TURN)
+    a('lda', ACC)
+    a.label('more')
+    a('cmpi', 3)
+    a('bcc', 'enough')
+    a('sbci', 3)
+    a('dex' if right else 'inx')
+    a('bcs', 'more')
+    a.label('enough')
+    a('sta', ACC)
+    a('txa')
+    a('andi', 15)
+    a('cmp', TURN)
+    a('beq', 'out')
+    a('sta', TURN)
+    a('tax')
+    a('inc', DONE)
+    data = []
+    for g in groups:
         for y in range(8):
             c = [where(at, g + i, y) for i in range(4)]
             if not all(c):
                 raise SystemExit('a character of a parallax group is not used')
-            o = [0, 1, 2, 3] if right else [3, 2, 1, 0]
-            for _ in 0, 1:
-                a('lda', c[o[3]][0])
-                a('lsra' if right else 'asla')
-                for i in o:
-                    a('ror' if right else 'rol', c[i][0])
-            for p in c:
-                if p[1:]:
-                    a('lda', p[0])
-                    for q in p[1:]:
-                        a('sta', q)
-        a('rts')
+            v = int.from_bytes(bytes(r[g + i][y] for i in range(4)), 'big')
+            data.append(('w%x_%d' % (g, y), bytes((v << 2 * (k & 15) | v >> 32 - 2 * (k & 15)) >> 24 & 255 for k in range(28))))
+            for i in range(4):
+                a('ldax', (data[-1][0], 4 * i))
+                for q in c[i]:
+                    a('sta', q)
+    a('rts')
     a.label('still')
+    return data
 
 
 def frames(a, name, at, ids, data, end):
@@ -118,6 +152,7 @@ def frames(a, name, at, ids, data, end):
     a('cpx', v)
     a.far('beq', end)
     a('stx', v)
+    a('inc', DONE)
     a('txa')
     for _ in range(3):
         a('asla')
@@ -434,8 +469,8 @@ def star_state():
     return s
 
 
-def build(n, r, base, at, amap, convert, eng):
-    """at: character -> places in the strips. Returns (code, state)"""
+def build(n, r, base, at, amap, convert, eng, ch):
+    """at: character -> places in the strips, ch: their bytes. Returns (code, state)"""
     a, data, state = Asm(), [], bytearray(48)
     if n in (1, 4):
         state = star_state()
@@ -444,7 +479,9 @@ def build(n, r, base, at, amap, convert, eng):
             tail(a, amap)
         stars(a, at, first, 0xC0 - first, amap, bytes(base[0x9f83:0x9f83 + 0x88]) if n == 1 else None)
     elif n in (2, 6, 7):
-        roll(a, at, [0x80, 0x84, 0x88, 0x8C] if n == 6 else [0xB4, 0xB8, 0xBC], n != 6, amap(0x221))
+        s = eng['symbols']
+        turns = roll(a, at, ch, [0x80, 0x84, 0x88, 0x8C] if n == 6 else [0xB4, 0xB8, 0xBC], n != 6, s['shown'], s['bpos'])
+        state[FLAG - RAM] = 1
         if n == 7:                      # the door of the boss
             state[3] = 0
             a('ldx', amap(0x9492))
@@ -468,6 +505,7 @@ def build(n, r, base, at, amap, convert, eng):
             state[3] = 5
             data = frames(a, 'a', at, ids, f, 'enda')
         a('rts')
+        data = data + turns
     else:
         a('rts')
     if n == 1:

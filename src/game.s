@@ -294,6 +294,9 @@ main:   lda vsync
         bne @m
         dec drops+1
 @m:     dec drops
+        lda anim+47             ; the parallax moves with it: there are 30 lines more until the scenery
+        beq @go
+        jsr animate
 @go:    jmp main
 @end:   lda #20
         sta intro
@@ -1745,7 +1748,14 @@ nmi:    pha
         pha
         lda t0
         pha
-        lda want
+        lda anim+47             ; parallax: it moves in the same picture as the ground
+        beq @np
+        lda steps
+        sta anim
+        jsr animate
+        lda anim+14
+        bne @na                 ; the column can wait for the next picture
+@np:    lda want
         beq @nw
         jsr readmap
         jsr readruns
@@ -1756,7 +1766,7 @@ nmi:    pha
 @nw:    lda steps
         cmp anim
         beq @na
-        inc anim
+        inc anim                ; (never in the levels with parallax)
         jsr animate
 @na:    jsr sndb
         jsr PLAY

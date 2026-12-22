@@ -30,10 +30,15 @@ El primer intento dibujaba los caracteres del archivo. El original los cambia:
 |---|---|---|
 | 1 | Borra `$AF-$BF` y mueve 6 estrellas; desde la columna `$D3` hace aparecer el circuito (`$CA30`) y luego lo borra | `$1224`, `$940A` |
 | 1 | Desde la mitad de la fila 8 usa el juego de `$E000`: los mismos caracteres en espejo vertical | `$1066` |
-| 2, 6, 7 | Gira grupos de 4 caracteres un píxel cada 3 pasos: paralaje | `$947A`, `$9298`, `$93C8` |
+| 2, 6, 7 | Gira grupos de 4 caracteres un píxel cada 3 pasos: paralaje (1) | `$947A`, `$9298`, `$93C8` |
 | 2 | Jefe con el juego de `$E000` y la tabla de color `$937B`; 6 fotogramas en dos grupos | `$9443`, `$959F` |
 | 4 | Estrellas en `$B3-$BF` | `$134D`, `$918D` |
 | 7 | 4 fotogramas en `$A8-$B3` | `$9484` |
+
+(1) En la 7800 el fondo entero gira a la vez y en la misma imagen en la que avanza el escenario: 2 píxeles por cada 3 del
+escenario, que es la velocidad media del C64. Así no retrocede nunca (niveles 2 y 7) ni se separan sus filas. En el nivel 6,
+donde los dos van en el mismo sentido, el giro cae entre dos avances. Los 16 giros están precalculados en la ROM.
+`test/parallax.lua` y `test/parallax.py` lo miden imagen a imagen.
 
 `gfx.tiles` da el mapa que se ve de verdad y `charanim.py` genera, por nivel, el código que cambia todas las copias de
 cada carácter en las tiras. Los giros van de 2 en 2 píxeles del C64 (uno de la 7800).

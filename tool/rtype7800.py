@@ -295,7 +295,7 @@ def level1(args, fill):
     C[0x2C00:0x2C60] = h
     C[0x2C60:0x2C60 + len(plist)] = plist
     C[0x2E00:0x2E00 + 240] = scr
-    code, state, more = charanim.build(n, r, base, bg['at'], p.amap, levels.convert_char, eng)
+    code, state, more = charanim.build(n, r, base, bg['at'], p.amap, levels.convert_char, eng, bg['ch'])
     if more:
         A[more[0] - 0x7600:more[0] - 0x7600 + len(more[2])] = more[2]
     C[charanim.ORG - 0x8000:charanim.ORG - 0x8000 + len(code)] = code
