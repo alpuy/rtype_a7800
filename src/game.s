@@ -29,6 +29,10 @@ CHDR=$AC00              ; +0 24 colours, +24 sprite palettes, +40 glyph palettes
 DRUN=$A000
 ANIMATE=$AF00           ; changes the characters (tool/charanim.py)
 ANIMST=$BFD0
+BSPRITE=$BE30            ; src/sprites.s
+l0lo=$8380              ; addresses of the lists of the zones (in bank A, columns 128-184 of a page of characters)
+l0hi=$8393
+l1hi=$83a6
 EXTRA=$1f20              ; jump to bank A, or RTS
 SCROLLV=$1f25            ; jumps that level 3 changes
 VIEWV=$1f28
@@ -1549,7 +1553,11 @@ cell:   sta q+1
 ; ---- sprites
 actors: lda g024c
         beq @en
-        jsr boss
+        ldx #1
+        jsr setbank
+        jsr BSPRITE           ; the boss
+        ldx #0
+        jsr setbank
         jsr EXTRA               ; other parts of the boss (tool/charanim.py)
 @en:    ldx #14
 @e:     lda g044c,x
@@ -1624,139 +1632,118 @@ options:                        ; the two bits over and under the ship
 @x:     rts
 bitrev: .byte $40+184+4,$40+184+3,$40+184+2,$40+184+1,$40+184+0,$40+184+7,$40+184+6,$40+184+5
 
-boss:   lda #6                  ; 7 rows of 5 sprites
-        sta cnt
-@r:     ldx cnt
-        lda #4
-        sta cnt2
-@c:     ldy cnt2
-        lda m7,y
-        clc
-        adc cnt
-        tax
-        lda g03a6,x
-        sta kshape
-        lda g03c9,x
-        sta kpal
-        lda g03ec,x
-        sta kx
-        ldx cnt
-        lda g0398,x
-        sta ky
-        lda g040f,x
-        and bits+3,y
-        cmp #1
-        lda kx
-        jsr sprite
-        dec cnt2
-        bpl @c
-        dec cnt
-        bpl @r
-        rts
-m7:     .byte 0,7,14,21,28
 bits:   .byte 1,2,4,8,16,32,64,128
 
-; A + carry = X of the C64, ky, kshape, kpal (colour)
+; A + carry = X of the C64, ky, kshape, kpal (colour). It has three chunks of 8, 8 and 5 lines, in up to four zones
+c0=$ce                          ; low bytes, pages
+h0=$d1
+t6=t2                           ; offset in the next zone (t1 = in this one)
+.macro zone_ out
+        cpx #ROWS
+        bcs out
+        lda zlo,x
+        sta p
+        lda zhi,x
+        sta p+1
+        ldy zcur,x
+        cpy #MAXZ-4
+        bcs out
+.endmacro
+.macro object k,o
+        .local n
+        lda h0+k
+        beq n
+        lda c0+k
+        sta (p),y
+        iny
+        lda t4
+        sta (p),y
+        iny
+        lda h0+k
+        clc
+        adc o
+        sta (p),y
+        iny
+        lda t5
+        sta (p),y
+        iny
+n:
+.endmacro
 sprite: ror
         sec
         sbc #12
-        sta t5
         cmp #160
         bcc @in
         cmp #244
         bcc @x
-@in:    lda ky
+@in:    sta t5
+        ldy kshape
+        cpy #$40
+        bcc @x
+        lda ky
         sec
         sbc YADJ
-        bcc @x
-        sta t0
+        bcs @y
+@x:     rts
+@y:     sta t0
         and #7
-        sta off
+        sta t1
+        sbc #8                  ; (carry set)
+        sta t6
+        lda SHAPES-$40,y
+        sta c0
+        lda SHAPES+192-$40,y
+        sta c0+1
+        lda SHAPES+384-$40,y
+        sta c0+2
+        lda SHAPES+576-$40,y
+        sta h0
+        lda SHAPES+768-$40,y
+        sta h0+1
+        lda SHAPES+960-$40,y
+        sta h0+2
+        lda kpal
+        and #15
+        tay
+        lda spal,y
+        ora #32-3
+        sta t4
         lda t0
         lsr
         lsr
         lsr
         sec
         sbc #3
-        sta zone
-        lda kpal
-        and #15
         tax
-        lda spal,x
-        ora #32-3
-        sta t4
-        lda kshape
-        sec
-        sbc #$40
-        cmp #192
-        bcs @x
-        sta kshape
-        tay
-        lda SHAPES,y
-        sta t3
-        lda SHAPES+576,y
-        beq @2
-        jsr chunk
-        jmp @2
-@x:     rts
-@2:     inc zone
-        ldy kshape
-        lda SHAPES+192,y
-        sta t3
-        lda SHAPES+768,y
-        beq @3
-        jsr chunk
-@3:     inc zone
-        ldy kshape
-        lda SHAPES+384,y
-        sta t3
-        lda SHAPES+960,y
-        beq @y
-        ldx off                 ; the last chunk has 5 lines
-        cpx #4
-        bcs chunk
-        jmp one
-@y:     rts
-
-; A = page of the chunk, t3 = low byte: this zone and the next one
-chunk:  sta t2+0
-        jsr one
-        lda off
-        beq cx
-        lda t2
-        sec
-        sbc #8
-        ldx zone
-        inx
-        jmp put
-one:    ldx zone
-put:    cpx #ROWS
-        bcs cx
-        ; carry clear
-        adc off
-        sta t1
-        lda zlo,x
-        sta p
-        lda zhi,x
-        sta p+1
-        ldy zcur,x
-        cpy #MAXZ
-        bcs cx
-        lda t3
-        sta (p),y
-        iny
-        lda t4
-        sta (p),y
-        iny
-        lda t1
-        sta (p),y
-        iny
-        lda t5
-        sta (p),y
-        iny
+        zone_ z1
+        object 0,t1
         tya
         sta zcur,x
-cx:     rts
+z1:     inx
+        zone_ z2
+        lda t1
+        beq :+
+        object 0,t6
+:       object 1,t1
+        tya
+        sta zcur,x
+z2:     inx
+        zone_ z3
+        lda t1
+        beq :+
+        object 1,t6
+:       object 2,t1
+        tya
+        sta zcur,x
+z3:     lda t1                  ; the last chunk has 5 lines
+        cmp #4
+        bcc spx
+        inx
+        zone_ spx
+        object 2,t6
+        tya
+        sta zcur,x
+spx:    rts
 
 ; ---- display list lists: 21 blank lines, 19 zones, 2 blank lines (NMI), 6 rows of the panel, NMI, blank
 setpal: ldy #0
@@ -1850,18 +1837,6 @@ nmi:    pha
         pla
 irq:    rti
 
-.macro lists b,hl
-.repeat ROWS,i
-        .if hl
-        .byte >(LISTS+b*$C00+i*ZLEN)
-        .else
-        .byte <(LISTS+b*$C00+i*ZLEN)
-        .endif
-.endrepeat
-.endmacro
-l0lo:   lists 0,0
-l0hi:   lists 0,1
-l1hi:   lists 1,1
 rowtab: .repeat 96,i
         .byte i/5
         .endrepeat

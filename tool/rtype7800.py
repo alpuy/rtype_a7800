@@ -29,13 +29,14 @@ ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTRO
 # entry points of the original code: jump tables at the start of every section
 JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
 SOUNDBANK = 11
+SPRITES = 0xBE30                        # src/sprites.s, in bank B
 BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
 
 
 def holes(pools, n=0):
     return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, 0xE000)],
                 A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else 0xC000)],
-                B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, 0xC000)])
+                B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, SPRITES)])
 
 
 def program(base, r, n, pools):
@@ -60,9 +61,6 @@ def write_inc(p, text):
     open(os.path.join(SRC, 'game.inc'), 'w').write('\n'.join(out) + '\n')
 
 
-OWN3 = ('p', 'q', 'r', 'view', 'copy', 'scroll', 'eright', 'eleft', 'evert', 'shiprow')     # names of level3.s
-
-
 def assemble(p):
     text = open(os.path.join(SRC, 'game.s')).read()
     write_inc(p, text)
@@ -85,20 +83,25 @@ def assemble(p):
         subprocess.run(['ld65', '-C', 'sound.cfg', o, '-o', snd], check=True, cwd=SRC)
         # level 3 (src/level3.s) uses variables and routines of the engine, and variables of its level
         p3 = program(*assemble.level3, 3, 2)
-        src = open(os.path.join(SRC, 'level3.s')).read()
-        inc = ['; written by tool/rtype7800.py --assemble']
-        own = set(re.findall(r'^(\w+)=', src, re.M))
-        for w in sorted(set(re.findall(r'\b[A-Za-z]\w*\b', re.sub(r';.*', '', src)))):
-            x = re.fullmatch(r'v([0-9a-f]{4})', w)
-            if x:
-                inc.append('%s=$%04x' % (w, p3.amap(int(x[1], 16))))
-            elif w in syms and w not in own and w not in OWN3:
-                inc.append('%s=$%04x' % (w, syms[w]))
-        open(os.path.join(SRC, 'level3.inc'), 'w').write('\n'.join(inc) + '\n')
-        l3 = os.path.join(t, 'l.bin')
-        subprocess.run(['ca65', 'level3.s', '-o', o], check=True, cwd=SRC)
-        subprocess.run(['ld65', '-C', 'level3.cfg', o, '-o', l3], check=True, cwd=SRC)
-        json.dump(dict(level3=open(l3, 'rb').read()[:-1].hex(), code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+
+        def part(name, prog, extra):
+            src = open(os.path.join(SRC, name + '.s')).read()
+            inc = ['; written by tool/rtype7800.py --assemble']
+            own = set(re.findall(r'^\s*(\w+)[=:]', src, re.M))
+            for w in sorted(set(re.findall(r'\b[A-Za-z]\w*\b', re.sub(r';.*', '', src)))):
+                x = re.fullmatch(r'[vg]([0-9a-f]{4})', w)
+                if x:
+                    inc.append('%s=$%04x' % (w, prog.amap(int(x[1], 16))))
+                elif w in extra or w in syms and w not in own:
+                    inc.append('%s=$%04x' % (w, extra.get(w) or syms[w]))
+            open(os.path.join(SRC, name + '.inc'), 'w').write('\n'.join(inc) + '\n')
+            out = os.path.join(t, 'l.bin')
+            subprocess.run(['ca65', name + '.s', '-o', o], check=True, cwd=SRC)
+            subprocess.run(['ld65', '-C', name + '.cfg', o, '-o', out], check=True, cwd=SRC)
+            return open(out, 'rb').read()[:-1].hex()
+        l3 = part('level3', p3, {})
+        spr = part('sprites', p, dict(SHAPES=0x9B80, MAXZ=160 - 6))
+        json.dump(dict(level3=l3, sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
 
 
 def sound(rom, free, images, code):
@@ -211,6 +214,9 @@ def level1(args, fill):
         put(b, 0, 0xC0, levels.convert_char(r[0x86ac + 0xB2 * 8:][:8], r[0x8cac + 0xB2]))      # the green ball of level 4
         ch.write(b, 0x8000)
         b[0x1B80:0x1B80 + len(tab)] = tab
+    # addresses of the lists: where the panel characters leave room
+    z = [0x6800 + 160 * i for i in range(levels.ROWS)]
+    A[0x380:0x380 + 57] = bytes(v & 255 for v in z) + bytes(v >> 8 for v in z) + bytes((v >> 8) + 12 for v in z)
     # data of the level
     A[0x0800:0x1000] = r[0x7e00:0x8600]
     t = bytearray(r[0x7ac0:0x7e3a])
@@ -229,6 +235,9 @@ def level1(args, fill):
     A[0x1800:0x1800 + len(t)] = t
     p.emit('A', A, 0x8000)
     p.emit('B', B, 0x8000)
+    x = bytes.fromhex(eng['sprites'])
+    assert SPRITES + len(x) <= 0xC000
+    B[SPRITES - 0x8000:SPRITES - 0x8000 + len(x)] = x
     # map by columns
     m = bg['map']
     for x in range(levels.COLS if n != 3 else 0):

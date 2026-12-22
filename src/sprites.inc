@@ -1,0 +1,20 @@
+; written by tool/rtype7800.py --assemble
+MAXZ=$009a
+ROWS=$0013
+SHAPES=$9b80
+YADJ=$1f2e
+bits=$fce3
+cnt=$1eb6
+g0398=$2398
+g03a6=$23a6
+g03c9=$23c9
+g03ec=$23ec
+g040f=$240f
+ky=$1eb1
+off=$1eb5
+r=$00de
+spal=$1c40
+zcur=$1c80
+zhi=$1e4c
+zlo=$1e38
+zone=$1eb4
