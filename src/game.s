@@ -30,6 +30,8 @@ DRUN=$A000
 ANIMATE=$AF00           ; changes the characters (tool/charanim.py)
 ANIMST=$BFD0
 pheld=$1ff1
+bosson=$1ff2             ; per buffer: its boss can be kept (src/bosses.s)
+BKEEP=$BED0
 BSPRITE=$BE30            ; src/sprites.s
 l0lo=$8380              ; addresses of the lists of the zones (in bank A, columns 128-184 of a page of characters)
 l0hi=$8393
@@ -106,6 +108,10 @@ gpal=V+$50              ; 16
 panpal=V+$60            ; 24
 zcur=V+$80              ; 19
 colbuf=V+$94            ; 19
+px=V+$a8                ; 15: X of each sprite in the last picture
+pc=V+$b8                ; 15: pictures that it has moved with the ground (up to 4)
+fd=V+$c8                ; what the ground has moved since then
+pf=V+$c9
 zend=$1e10              ; 2 x 19
 zlo=$1e38
 zhi=$1e4c
@@ -147,10 +153,8 @@ reset:  sei
         lda #SNDBANK
         sta $8000
         jmp SCREENS             ; title; it goes on at newgame
-newgame:
+newgame:                        ; (src/screens.s has set the stack)
         jsr dmaoff
-        ldx #$ff
-        txs
         lda #0
         sta over
         ldx level
@@ -178,8 +182,7 @@ restart:                        ; (the variables of the level are ready)
         sta q+1
         ldx #32
         jsr copypages
-        ldx #2
-        jsr setbank
+        jsr bank2_
         ldx #47
 @st:    lda ANIMST,x
         sta anim,x
@@ -187,8 +190,7 @@ restart:                        ; (the variables of the level are ready)
         bpl @st
         lda steps
         sta anim
-        ldx #0
-        jsr setbank
+        jsr bank0_
         jsr G1425
         lda g281d
         jsr G0CD5
@@ -196,15 +198,12 @@ restart:                        ; (the variables of the level are ready)
         lda #0
         sta owed
         sta want
-        lda #SNDBANK
-        sta $8000
+        jsr sndb
         jsr MKDLL
         lda bank
         sta $8000
-        jsr draw                ; both buffers
-        jsr swapb
-        jsr draw
-        jsr swapb
+        jsr drawsw                ; both buffers
+        jsr drawsw
         lda #3                  ; music of the level
         jsr music
         jsr dmaon
@@ -237,8 +236,7 @@ main:   lda vsync
         lda over
         beq @k
         jsr dmaoff
-        lda #SNDBANK
-        sta $8000
+        jsr sndb
         jmp SCREENS+3
 @k:     lda g0232
         beq @c
@@ -251,8 +249,7 @@ main:   lda vsync
         beq @c
 @d:     lda ready               ; the last picture is not on screen yet
         bne @d
-        jsr draw
-        jsr swapb
+        jsr drawsw
         lda #1
         sta ready
         jmp main
@@ -266,14 +263,13 @@ main:   lda vsync
         cpx #8
         bcc @n
         jsr dmaoff
-        lda #SNDBANK
-        sta $8000
+        jsr sndb
         jmp SCREENS+6           ; the end
 @n:     stx level
         lda #0
         sta g0232
         jmp startlevel
-@again: ; the original starts at the checkpoint when it has been passed
+@again: jsr dmaoff              ; the original starts at the checkpoint when it has been passed
         ldx g0200
         lda g0202
         cmp #$9a
@@ -281,10 +277,9 @@ main:   lda vsync
         lda g0201
         cmp G0B64,x
         bcs @cp
-        jsr dmaoff
         jsr G14FF
         jmp restart
-@cp:    jsr dmaoff
+@cp:
         jsr G14FF
         ldx g0200
         lda G0B64,x
@@ -297,6 +292,7 @@ main:   lda vsync
         sta $7b
         jmp restart
 
+drawsw: jsr draw
 swapb:  lda back
         eor #1
         sta back
@@ -342,8 +338,7 @@ music:  clc
 jingle: jsr music               ; tune A for 8 seconds; the player keeps the time, and moves the ship if the level is finished
         lda #1
         sta JTIME
-@a:     jsr draw
-        jsr swapb
+@a:     jsr drawsw
         inc ready
 @c:     lda ready
         bne @c
@@ -352,6 +347,14 @@ jingle: jsr music               ; tune A for 8 seconds; the player keeps the tim
         rts
 
 ; ---- banks. Level L uses the banks 4L (A), 4L+1 (B), 4L+2 (C), 4L+3 (D)
+sndb:   lda #SNDBANK
+        sta $8000
+        rts
+bank2_: ldx #2
+        .byte $2c               ; (skips the next instruction)
+bank1_: ldx #1
+        .byte $2c
+bank0_: ldx #0
 setbank:                        ; X = 0-3
         lda level
         asl
@@ -366,8 +369,7 @@ setbank:                        ; X = 0-3
         rts
 
 firstimage:                     ; X = level: all the variables of the original
-        ldx #2
-        jsr setbank
+        jsr bank2_
         lda #<$1800
         sta q
         lda #>$1800
@@ -398,8 +400,7 @@ loadlevel:
         sta wsave
         lda WEAPON+2
         sta wsave+1
-        ldx #2
-        jsr setbank
+        jsr bank2_
         ldx CHDR+60
 @i:     lda CIMG+LEVELVARS-$1800-1,x
         sta LEVELVARS-1,x
@@ -435,17 +436,12 @@ loadlevel:
         ldx #0
 @p:     lda CHDR+$60,x          ; panel lists
         sta PANLIST,x
-        inx
-        cpx #$F0
-        bne @p
-        ldx #0
-@s:     lda CIMG+$600,x         ; panel characters
+        lda CIMG+$600,x         ; panel characters
         sta $6600,x
         inx
         cpx #240
-        bne @s
-        ldx #0
-        jmp setbank
+        bne @p
+        jmp bank0_
 
 ; ---- screen and run lists for the position $0201/$0202 (DMA is off)
 setview:
@@ -458,10 +454,10 @@ setview:
         lda #>DRUN
         sta runp+1
         lda #0
-        sta mcol
-        sta mcol+1
-        sta rcol
-        sta rcol+1
+        ldx #3
+@v:     sta mcol,x              ; and rcol
+        dex
+        bpl @v
         sta cam
         sta bpend
         sta bpend+1
@@ -556,8 +552,7 @@ posn:   lda cam                 ; 4*cam - fine
 animate:
         lda bank
         pha
-        ldx #2
-        jsr setbank
+        jsr bank2_
         jsr ANIMATE
 popbank:
         pla
@@ -568,8 +563,7 @@ popbank:
 readmap:                        ; next 19 characters -> colbuf
         lda bank
         pha
-        ldx #2
-        jsr setbank
+        jsr bank2_
         lda mapp
         sta p
         lda mapp+1
@@ -694,11 +688,9 @@ tick:   jsr input
         jsr G33A5
         lda g0232
         bne @nos
-        ldx #1
-        jsr setbank
+        jsr bank1_
         jsr G3D74
-        ldx #0
-        jsr setbank
+        jsr bank0_
 @nos:   jsr PLAYER
         lda over
         bne @x
@@ -1135,6 +1127,7 @@ draw:   jsr BEFOREV
         dex
         bpl @b0
 @go:    jsr changes
+        jsr boss
         jsr cells
         jsr actors
         ldx #ROWS-1
@@ -1527,15 +1520,35 @@ cell:   sta q+1
 @x:     rts
 
 ; ---- sprites
+boss:   lda g024c
+        bne @a
+        sta bosson
+        sta bosson+1
+        rts
+@a:     lda level               ; the parts of the bosses of levels 4 and 5 move on their own: always drawn
+        sec
+        sbc #3
+        cmp #2
+        bcc @d
+        jsr BKEEP
+        bcs @x
+@d:
+        jsr bank1_
+        jsr BSPRITE
+        jsr bank0_
+        jmp BKEEP+3             ; (in levels 4 and 5 it is not used)
+@x:     rts
+
 actors: lda g024c
         beq @en
-        ldx #1
-        jsr setbank
-        jsr BSPRITE           ; the boss
-        ldx #0
-        jsr setbank
         jsr EXTRA               ; other parts of the boss (tool/charanim.py)
-@en:    ldx #14
+@en:    lda g020c
+        tay
+        sec
+        sbc pf
+        sta fd
+        sty pf
+        ldx #14
 @e:     lda g044c,x
         beq @n
         stx cnt
@@ -1545,10 +1558,41 @@ actors: lda g024c
         sta kshape
         lda $be,x
         sta kpal
+        ; a pixel here is two of the C64: a sprite fixed to the ground has to change at the same time as it,
+        ; and the others when their own X does
+        lda $82,x
+        sec
+        sbc px,x
+        tay
+        ora fd
+        beq @q                  ; nothing has moved
+        tya
+        sec
+        sbc fd
+        and #7
+        beq @g
+        lda #0
+        beq @c
+@g:     lda pc,x
+        cmp #4
+        bcs @q
+        adc #1
+@c:     sta pc,x
+@q:     lda $82,x
+        sta px,x
+        ldy pc,x
+        cpy #4
+        bcc @b
+        eor g020c
+        lsr
+        lda px,x
+        adc #0
+        bcs @h                  ; it was 255: bit 8
+@b:     tay
         lda $91,x
         cmp #1
-        lda $82,x
-        jsr sprite
+        tya
+@h:     jsr sprite
         ldx cnt
 @n:     dex
         bpl @e
@@ -1795,8 +1839,7 @@ nmi:    pha
         beq @na
         inc anim
         jsr animate
-@na:    lda #SNDBANK
-        sta $8000
+@na:    jsr sndb
         jsr PLAY
         lda bank
         sta $8000

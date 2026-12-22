@@ -29,8 +29,21 @@ cambia está libre. Una voz puede seguir en otro banco (`$E0` + banco, direcció
 - Los sprites se escriben por zonas. En los jefes, los cinco de cada fila van juntos (`src/sprites.s`).
 
 Pasos del juego por cada 300 cuadros (lo correcto son 250): 248-251 en todos los niveles, salvo en el jefe 1 (219-247).
-Imágenes distintas por segundo (máximo 50): casi siempre 35-50, con bajadas a 27-30 cuando hay muchos enemigos; 22-30 con los
-jefes 4, 5 y 8; unas 15 con el jefe 1 mientras se mueve. Medido en MAME.
+- Los jefes 1, 2 y 8 son 35 sprites que casi siempre se desplazan juntos. `src/bosses.s` conserva sus objetos de la imagen
+  anterior y solo les cambia la X. `test/bosses.py` comprueba que las listas son las que tocan.
+
+Imágenes distintas por segundo (máximo 50): casi siempre 35-50, con bajadas a 25-30 cuando hay muchos enemigos; 27-29 con el
+jefe 1 (14 en el segundo en que entra), 22-28 con los jefes 4 y 5, y 40 con el 8. Medido en MAME.
+
+## Movimiento a saltos
+
+El C64 mueve sprites y fondo de 1 en 1 píxel de los de 320 por línea. La 7800, en el modo que usa el juego, tiene 160: cada salto
+es el doble de grande y ocurre la mitad de veces. Eso no se puede quitar. La nave del nivel 3 avanza además muy despacio en el
+original: un píxel cada 4-12 pasos del juego.
+
+Sí se podía quitar otro defecto: al dividir la X entre dos, un sprite con X impar cambiaba en un paso distinto que el fondo, y los
+cañones bailaban sobre la nave. Ahora un sprite que ha acompañado al fondo en 4 imágenes seguidas se redondea con él; los demás,
+con su propia X (hacerlo con todos hace temblar a los que se mueven solos). `test/motion.lua` y `test/motion.py` lo miden.
 
 ## Título, fin de partida y final
 

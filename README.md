@@ -38,6 +38,7 @@ Controles: palanca = mover, botón 1 = disparar (mantener = rayo), botón 2 o SE
 - `test/pokey.lua`, `test/sound.py`: registra lo que recibe el POKEY y lo compara, tick a tick, con la partitura.
 - `test/profile.lua`: en qué rutinas se va el tiempo del procesador.
 - `src/level3.s`, `tool/ship.py`: la nave gigante. `src/sprites.s`: sprites de los jefes. `src/screens.s`, `tool/screens.py`: título y final.
+- `src/bosses.s`, `test/bosses.py`: jefes que se conservan de una imagen a otra, y su prueba. `test/motion.lua`, `test/motion.py`: sprites que tiemblan.
 - `src/sound.s`, `tool/music.py`, `tool/pokey.py`: reproductor, lectura del formato musical y conversión.
 - `tool/viewer7800.py`, `src/viewer.s`, `test/check.py`: visor de niveles del hito 1 y su prueba píxel a píxel.
 

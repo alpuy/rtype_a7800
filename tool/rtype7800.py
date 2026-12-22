@@ -30,13 +30,14 @@ ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTRO
 # entry points of the original code: jump tables at the start of every section
 JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
 SOUNDBANK = 11
+BOSSES, BOSSLEVELS = 0xBED0, (1, 2, 4, 5, 8)       # src/bosses.s, in bank A
 SPRITES = 0xBE30                        # src/sprites.s, in bank B
 BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
 
 
 def holes(pools, n=0):
     return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, 0xE000)],
-                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else 0xC000)],
+                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else BOSSES if n in BOSSLEVELS else 0xC000)],
                 B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, SPRITES)])
 
 
@@ -102,7 +103,7 @@ def assemble(p):
             return open(out, 'rb').read()[:-1].hex()
         l3 = part('level3', p3, {})
         spr = part('sprites', p, dict(SHAPES=0x9B80, MAXZ=160 - 6))
-        json.dump(dict(level3=l3, screens=part('screens', p, dict(BLKLIST=0x1FFE)), sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+        json.dump(dict(level3=l3, bosses=part('bosses', p, {}), screens=part('screens', p, dict(BLKLIST=0x1FFE)), sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
 
 
 def sound(rom, free, images, code, ending, scode):
@@ -248,6 +249,9 @@ def level1(args, fill):
             t[a - 0x7ac0 + i] = (t[a - 0x7ac0 + i] + gamecode.DELTA) & 255
     A[0x1800:0x1800 + len(t)] = t
     p.emit('A', A, 0x8000)
+    if n in BOSSLEVELS:
+        x = bytes.fromhex(eng['bosses'])
+        A[BOSSES - 0x8000:BOSSES - 0x8000 + len(x)] = x
     p.emit('B', B, 0x8000)
     x = bytes.fromhex(eng['sprites'])
     assert SPRITES + len(x) <= 0xC000
