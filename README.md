@@ -3,7 +3,7 @@
 Conversor que parte de **tu propia copia** del disco de C64. El repositorio no contiene código,
 gráficos ni música del juego.
 
-## Estado: hito 5 (juego completo, uno o dos jugadores)
+## Estado: hito 6 (juego completo; gráficos de C64 o de MSX)
 
 | Parte | Estado |
 |---|---|
@@ -15,6 +15,7 @@ gráficos ni música del juego.
 | Título, fin de partida, final y pausa | Hechos |
 | Dos jugadores | Hechos, por turnos como en el C64 |
 | Música y efectos | Hechos, por POKEY |
+| Gráficos y colores de MSX (opcional) | Nave, Force, casi todos los enemigos y la paleta |
 
 Probado solo en MAME, con un jugador automático; no en una consola real.
 
@@ -22,6 +23,12 @@ Probado solo en MAME, con un jugador automático; no en una consola real.
 
 ```bash
 python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78
+```
+
+Con los gráficos de la versión de MSX (hace falta también tu copia de esa ROM, en `.rom` o `.zip`):
+
+```bash
+python3 tool/rtype7800.py --msx R-Type_C64_EN.zip R-Type_MSX.zip rtype.a78
 ```
 
 Solo hace falta Python 3. Vale para la edición "Beastie Boys" de 3 discos (`R-TYPE+` y `LEVEL 01`-`09`).
@@ -43,5 +50,5 @@ Controles: palanca = mover, botón 1 = disparar (mantener = rayo), botón 2 o SE
 - `src/sound.s`, `tool/music.py`, `tool/pokey.py`: reproductor, lectura del formato musical y conversión.
 - `tool/viewer7800.py`, `src/viewer.s`, `test/check.py`: visor de niveles del hito 1 y su prueba píxel a píxel.
 
-Documentos: [análisis del juego](docs/01-analisis-c64.md) , [motor del visor](docs/02-motor-y-plan.md) , [versión jugable](docs/03-version-jugable.md), [sonido y jefes](docs/04-sonido-y-jefes.md), [nivel 3, velocidad y pantallas](docs/05-nivel-3-velocidad-y-pantallas.md), [hacia las 60 imágenes](docs/06-sesenta-imagenes.md) y [dos jugadores](docs/07-dos-jugadores.md).
+Documentos: [análisis del juego](docs/01-analisis-c64.md) , [motor del visor](docs/02-motor-y-plan.md) , [versión jugable](docs/03-version-jugable.md), [sonido y jefes](docs/04-sonido-y-jefes.md), [nivel 3, velocidad y pantallas](docs/05-nivel-3-velocidad-y-pantallas.md), [hacia las 60 imágenes](docs/06-sesenta-imagenes.md), [dos jugadores](docs/07-dos-jugadores.md) y [gráficos de MSX](docs/08-graficos-msx.md).
 La técnica general está en [GiannaSis_A7800](https://github.com/alpuy/GiannaSis_A7800).

@@ -1,6 +1,7 @@
 """R-Type (C64) -> Atari 7800
 
   python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78 [--assemble]
+  python3 tool/rtype7800.py --msx R-Type_C64_EN.zip R-Type_MSX.zip rtype.a78       (drawings and colours of the MSX)
 
 --assemble builds src/game.s again (needs ca65/ld65); otherwise tool/engine.json is used.
 """
@@ -13,6 +14,7 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 import charanim
 import gamecode
+import msx
 import gfx
 import levels
 import pokey
@@ -213,7 +215,7 @@ def level(args):
 
 
 def level1(args, fill):
-    base, r, rng, n = args
+    base, r, rng, n, new_look = args
     eng = json.load(open(ENGINE))
     end = max(b for a, b in rng if a >= 0xe000) if isinstance(rng[0], tuple) else rng[2][1]
     bg = gfx.background(r, base, n)
@@ -279,7 +281,7 @@ def level1(args, fill):
     C[0x2800:0x2800 + len(p.ram)] = p.ram
     C[0x2B00:0x2C00] = r[0x8d6c:0x8e6c]
     h = bytearray(0x60)
-    h[0:24] = bytes(NTSC[c] for q in bg['pals'] for c in q)
+    h[0:24] = msx.colours(bg['pals'], n) if new_look else bytes(NTSC[c] for q in bg['pals'] for c in q)
     h[24:40] = bytes(q << 5 for q in bg['spal'])
     h[40:56] = bytes(q << 5 for q in bg['gpal'])
     h[56], h[57] = r[0x13da + n - 1], r[0x13e2 + n - 1]
@@ -336,6 +338,10 @@ def level1(args, fill):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    msxrom = None
+    if '--msx' in sys.argv and len(args) == 3:
+        with open(args.pop(1), 'rb') as f:
+            msxrom = msx.Rom(msx.unzip(f.read()))
     if len(args) != 2:
         raise SystemExit(__doc__)
     only = [int(c) for c in os.environ.get('ONLY', '')] or LEVELS       # for quick tests
@@ -346,11 +352,15 @@ def main():
         assemble.level3 = base, imgs[3][0]
         assemble(program(base, imgs[1][0], 1, 3))
     eng = json.load(open(ENGINE))
+    plainimgs = imgs
+    if msxrom:                          # (the assembled engine does not depend on the drawings)
+        base = msx.common(msxrom, base)
+        imgs = {n: (msx.level(msxrom, imgs[n][0], n), *imgs[n][1:]) for n in imgs}
     rom = bytearray(0x80000)
     free = bytearray(0x80000)
     fixed, last = None, None
     with ProcessPoolExecutor() as ex:
-        for n, (b, f, info, un) in zip(only, ex.map(level, [(base, *imgs[n], n) for n in only])):
+        for n, (b, f, info, un) in zip(only, ex.map(level, [(base, *imgs[n], n, bool(msxrom)) for n in only])):
             print(info)
             z = 0xC000 if n == 8 else 0x10000
             rom[(n - 1) * 0x10000:(n - 1) * 0x10000 + z] = b[:z]
@@ -370,7 +380,7 @@ def main():
     code = bytes.fromhex(eng['code'])
     f[0x3040:0x4000] = code
     rom[0x7C000:0x80000] = f
-    sound(rom, free, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']),
+    sound(rom, free, [bytes(plainimgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']),
           unpack.level_image(files, 9, base)[0], bytes.fromhex(eng['screens']))
     h = bytearray(128)
     h[0] = 1
