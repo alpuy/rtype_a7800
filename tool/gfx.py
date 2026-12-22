@@ -305,17 +305,43 @@ class Chunks:
 
     def __init__(self, pages):
         self.pages, self.at, self.n = pages, {bytes(24): (0, 0)}, 0
+        self.holes = []
+        self.top = -1                   # place of the last piece that is the top of a drawing
 
-    def add(self, c):
+    def add(self, c, top=False):
+        """two tops are never side by side by chance: src/sprites.s would join them"""
+        if c not in self.at and self.holes:
+            self.at[c] = self.holes.pop(0) * 3, self.pages[0]
         if c not in self.at:
+            if top:
+                self.n += self.top == self.n - 1
+                self.top = self.n
             if self.n >= 85 * len(self.pages):
                 return False
             self.at[c] = (self.n % 85 * 3, self.pages[self.n // 85])
             self.n += 1
         return True
 
+    def room(self, k):
+        """the next k pieces have to be in the same page"""
+        if self.n % 85 + k > 85:
+            self.n += 85 - self.n % 85
+
+    def wide(self, d, w):
+        """8 lines of W bytes: the address"""
+        d = [d[y * w:y * w + w].ljust(-(-w // 3) * 3, b'\0') for y in range(8)]
+        k = len(d[0]) // 3
+        self.room(k)
+        assert self.n + k <= 85 * len(self.pages)
+        a = self.n % 85 * 3, self.pages[self.n // 85]
+        for i in range(k):
+            self.at['wide', self.n] = self.n % 85 * 3, self.pages[self.n // 85], b''.join(x[i * 3:i * 3 + 3] for x in d)
+            self.n += 1
+        return a
+
     def write(self, buf, base):
-        for c, (lo, hi) in self.at.items():
+        for c, (lo, hi, *x) in self.at.items():
+            c = x[0] if x else c        # (wide pieces)
             if hi and hi in self.pages:
                 for y in range(8):
                     a = ((hi + 7 - y) << 8) + lo - base
@@ -329,13 +355,46 @@ def common_shapes(base):
     return s
 
 
-def sprites(base, r, end, pages, common, new=()):
+def boss_rows(r):
+    """drawings of the 7 rows of 5 sprites of the boss"""
+    a = r[0x7ac9] | r[0x7aca] << 8
+    return [[r[a + y + 7 * c] for c in range(5)] for y in range(7)]
+
+
+WIDE = 0xE0                             # level 5: drawings of whole rows (2 for each one)
+
+
+def wide_rows(r, shape):
+    """boss of level 5: each row is 5 balls that keep their distances; every ball has two drawings. All of them with the first
+    one, and all with the second: (width in bytes, 24 lines)"""
+    a = r[0x7ac0] | r[0x7ac1] << 8
+    out = []
+    for y in range(4):
+        xs = [r[a + y + 7 * c] for c in range(5)]
+        w = (xs[-1] - xs[0]) // 2 + 12
+        w = (w + 3) // 4
+        for s in (0xB2, 0xB3):
+            d = b''.join(chunks(shape[s]))
+            img = [[0] * (w * 4) for _ in range(24)]
+            for x in reversed(xs):      # the first sprite is over the others
+                for q in range(24):
+                    for i in range(12):
+                        v = d[q * 3 + i // 4] >> (6 - 2 * (i & 3)) & 3
+                        if v:
+                            img[q][(x - xs[0]) // 2 + i] = v
+            out.append((w, bytes(sum(l[i + j] << (6 - 2 * j) for j in range(4)) for l in img for i in range(0, w * 4, 4))))
+    return out
+
+
+def sprites(base, r, end, pages, common, new=(), n=0):
     """returns the table of the 192 shapes (3 x lo, 3 x hi) and the chunks of the level"""
     c = Chunks(pages)
     shapes = {0x80 + i: r[a:a + 63] for i, a in enumerate(range(0xe000, end, 64))}
     shapes.update(new)
     _, used = used_shapes(r)
     used |= set(new)
+    if n == 5:
+        used.add(0xB3)
     names = [s for s in sorted(shapes) if s in used]
     inside = set(r[0x7e3a:0x8700]) | set(r[0x8700:0x9a00])
     names += [s for s in sorted(shapes) if s not in used and s in inside]
@@ -344,6 +403,38 @@ def sprites(base, r, end, pages, common, new=()):
     lost = []
     allc = dict(common.at)
     todo = [(s, d) for s, d in common_shapes(base).items()] + [(s, shapes[s]) for s in names]
+    # the pieces of a row of the boss, side by side: src/sprites.s joins them
+    every = dict(todo)
+    if n == 4:                          # three groups of drawings that move on their own: src/boss4.s knows them by their place
+        holes = []
+        for g in range(3):
+            ss = range(0xAC + 6 * g, 0xB2 + 6 * g)
+            assert c.n <= 18 * g
+            holes += range(c.n, 18 * g)
+            c.n = 18 * g
+            w = 3 if g == 0 else 2
+            for i in range(0, 6, w):
+                for k in range(3):
+                    for s in ss[i:i + w]:
+                        x = chunks(every[s])[k]
+                        if any(x):
+                            assert x not in allc
+                            c.add(x)
+                            allc[x] = c.at[x]
+        c.holes = holes + list(range(c.n, 54))
+        c.n = 54
+    for row in boss_rows(r) if n in (1, 2, 8) else []:
+        for k in range(3):
+            xs = [x for x in dict.fromkeys(chunks(every[s])[k] for s in row if s in every) if x not in allc]
+            c.room(len(xs))
+            for x in xs:
+                if c.add(x):
+                    allc[x] = c.at[x]
+    if n == 5:
+        for i, (w, d) in enumerate(wide_rows(r, shapes)):
+            for k in range(3):
+                a = c.wide(d[k * 8 * w:k * 8 * w + 8 * w], w)
+                tab[k * 192 + WIDE + i - 0x40], tab[(k + 3) * 192 + WIDE + i - 0x40] = a
     for s, d in todo:
         for k, x in enumerate(chunks(d)):
             if x not in allc:
@@ -353,4 +444,43 @@ def sprites(base, r, end, pages, common, new=()):
                     continue
                 allc[x] = c.at[x]
             tab[k * 192 + s - 0x40], tab[(k + 3) * 192 + s - 0x40] = allc[x]
+    # src/sprites.s only looks at the first piece to join two: where the others are not side by side, the first piece of the
+    # second drawing changes places with one that no boss uses
+    get = lambda k, i: (tab[(k + 3) * 192 + i], tab[k * 192 + i])
+    fits = lambda p, q: p == q == (0, 0) or p[0] == q[0] != 0 and p[1] + 3 == q[1]
+
+    def clashes():
+        at = {}
+        for i in range(192):
+            if get(0, i)[0]:
+                at.setdefault(get(0, i), []).append(i)
+        return [j for (h, l), a in at.items() for i in a for j in at.get((h, l + 3), [])
+                if not all(fits(get(k, i), get(k, j)) for k in (1, 2))]
+    keep = {x for row in boss_rows(r) for s in row if s in every for x in chunks(every[s])}
+    others = [x for x in c.at if isinstance(x, bytes) and any(x) and x not in keep]
+
+    def swap(x, y):
+        a, b = c.at[x], c.at[y]
+        c.at[x], c.at[y] = b, a
+        for k in range(576):
+            v = tab[k], tab[k + 576]
+            if v in (a, b):
+                tab[k], tab[k + 576] = b if v == a else a
+    bad = clashes()
+    while bad:
+        h, l = get(0, bad[0])
+        x = next((x for x, a in c.at.items() if a == (l, h)), None)
+        for y in others if x else []:
+            swap(x, y)
+            now = clashes()
+            if len(now) < len(bad):
+                break
+            swap(x, y)
+        else:
+            raise AssertionError('drawing %x would be joined to a wrong one' % (bad[0] + 64))
+        bad = now
+    for s in range(0xAC, 0xBE) if n == 4 else []:
+        for k in range(3):
+            v = get(k, s - 0x40)
+            assert v == (0, 0) or v[0] == c.pages[0] and (s - 0xAC) // 6 == v[1] // 54, hex(s)
     return tab, c, lost, [s for s in lost if s in used]

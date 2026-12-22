@@ -17,23 +17,7 @@ keyb=$7fe8
 lasth=$7fea
 .segment "CODE"
         jmp keep
-; after drawing it: size in each zone
-        jsr base
-@l:     lda zcur,x
-        sec
-        sbc first,y
-        sta size,y
-        dey
-        dex
-        bpl @l
-        rts
-
-base:   ldy #18
-        lda back
-        beq @a
-        ldy #37
-@a:     ldx #18
-        rts
+        jmp sizes
 
 ; carry set = done; otherwise it must be drawn
 keep:   lda g040f
@@ -52,10 +36,10 @@ keep:   lda g040f
         sta kb
         dex
         bpl @y
-        ldx #34
+        ldx #31                 ; X of the rows 3 and 0: all of it moves together, but some columns come in or go out
         lda #$80
         sta mask
-@col:   ldy #6
+@col:   ldy #3
 @c:     lda g040f,y
         and mask
         cmp #1
@@ -75,23 +59,30 @@ keep:   lda g040f
         sta ka
         adc kb
         sta kb
-        lda g03a6,x
-        adc ka
-        sta ka
-        adc kb
-        sta kb
-        lda g03c9,x
-        adc ka
-        sta ka
-        adc kb
-        sta kb
+        dex
+        dex
         dex
         dey
+        dey
+        dey
         bpl @c
+        dex
         lsr mask
         lda mask
         cmp #4
         bne @col
+        ldx #6                  ; drawings and colours
+@r:     lda ka
+.repeat 5,c
+        adc g03a6+7*c,x
+        adc g03c9+7*c,x
+        rol
+.endrepeat
+        sta ka
+        adc kb
+        sta kb
+        dex
+        bpl @r
         ldx back
         lda bosson,x
         beq @no
@@ -168,5 +159,23 @@ keep:   lda g040f
         bpl @f
         clc
         rts
-.segment "DATA"
-        .byte 0
+.segment "P2"               ; columns that the pages of characters leave free
+sizes:
+; after drawing it: size in each zone
+        jsr base
+@l:     lda zcur,x
+        sec
+        sbc first,y
+        sta size,y
+        dey
+        dex
+        bpl @l
+        rts
+
+base:   ldy #18
+        lda back
+        beq @a
+        ldy #37
+@a:     ldx #18
+        rts
+

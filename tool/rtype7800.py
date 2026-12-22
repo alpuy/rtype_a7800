@@ -26,18 +26,19 @@ SRC = os.path.join(HERE, '..', 'src')
 ENGINE = os.path.join(HERE, 'engine.json')
 LEVELS = (1, 2, 3, 4, 5, 6, 7, 8)
 NTSC = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]   # nearest colours
-ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F, FORCEROW=0xF052)
+ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F, FORCEROW=0xF052, NEXT=0xDE2B, CHARS=0xDE31, RESUME=0xDE37)
 # entry points of the original code: jump tables at the start of every section
-JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
+JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1, 0x1980, 0x19f6, 0x1a30, 0x1a74, 0x1b61, 0x2498], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
 SOUNDBANK = 11
 BOSSES, BOSSLEVELS = 0xBED0, (1, 2, 4, 5, 8)       # src/bosses.s, in bank A
+COLLIDE = 0xDE28                        # src/collide.s, in the fixed bank
 SPRITES = 0xBE30                        # src/sprites.s, in bank B
 BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
 
 
 def holes(pools, n=0):
-    return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, 0xE000)],
-                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else BOSSES if n in BOSSLEVELS else 0xC000)],
+    return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, COLLIDE)],
+                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else 0xBDD0 if n == 4 else BOSSES if n in BOSSLEVELS else 0xC000)],
                 B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, SPRITES)])
 
 
@@ -54,7 +55,8 @@ def write_inc(p, text):
         for i, a in enumerate(l):
             out.append('G%04X=$%04x' % (a, BASEOF[s] + 3 * i))
     out.append('LEVELRT=$%04x' % (BASEOF['A'] + 9))
-    out.append('G0B64=$%04x' % (BASEOF['F'] + 24))
+    out.append('G2F72=$%04x' % p.target(0x2f72))
+    out.append('G0B64=$%04x' % (BASEOF['F'] + 3 * len(JUMPS['F'])))
     out += ['L7AD4=$%04x' % p.amap(0x7ad4), 'L7ACB=$%04x' % p.amap(0x7acb), 'SHAPES=$9B80', 'JOYS=$%04x' % gamecode.JOY, 'KEYS=$%04x' % gamecode.KEY,
             'WEAPON=$%04x' % (p.stubaddr[0x3b99] - 1), 'RESTORE=$%04x' % p.stubaddr[0x2068], 'PLAYER=$%04x' % p.player,
             'LEVELVARS=$%04x' % gamecode.LEVELVARS, 'SHD00=$%04x' % gamecode.SHADOW, 'SPTR=$%04x' % (gamecode.SHADOW - 8)]
@@ -100,10 +102,12 @@ def assemble(p):
             out = os.path.join(t, 'l.bin')
             subprocess.run(['ca65', name + '.s', '-o', o], check=True, cwd=SRC)
             subprocess.run(['ld65', '-C', name + '.cfg', o, '-o', out], check=True, cwd=SRC)
-            return open(out, 'rb').read()[:-1].hex()
+            x = open(out, 'rb').read()
+            # the last byte is the empty DATA of the small parts; the others have full segments and no DATA
+            return (x if 'DATA' not in src else x[:-1]).hex()
         l3 = part('level3', p3, {})
         spr = part('sprites', p, dict(SHAPES=0x9B80, MAXZ=160 - 6))
-        json.dump(dict(level3=l3, bosses=part('bosses', p, {}), screens=part('screens', p, dict(BLKLIST=0x1FFE)), sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+        json.dump(dict(level3=l3, bosses=part('bosses', p, {}), boss4=part('boss4', p, {}), init=part('init', p, {}), parts=part('parts', p, {}), collide=part('collide', p, {}), screens=part('screens', p, dict(BLKLIST=0x1FFE)), sprites=spr, code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
 
 
 def sound(rom, free, images, code, ending, scode):
@@ -124,6 +128,11 @@ def sound(rom, free, images, code, ending, scode):
     for x, d in gfx.items():
         for y in range(8):
             rom[a + 0xC00 + 256 * (7 - y) + x] = d[y]
+    # start of a level
+    a = SOUNDBANK * 0x4000 + 0x3800
+    x = bytes.fromhex(json.load(open(ENGINE))['init'])
+    rom[a:a + len(x)] = x
+    free[a:a + len(x)] = bytes(len(x))
     # places: (first, size) inside a bank
     places = []
     for m in re.finditer(rb'\x01{100,}', bytes(free)):
@@ -191,8 +200,8 @@ def panel(base):
 def common_chunks(base):
     c = gfx.Chunks([0xC0, 0xD0, 0xE0])
     for s in gfx.common_shapes(base).values():
-        for x in gfx.chunks(s):
-            assert c.add(x)
+        for k, x in enumerate(gfx.chunks(s)):
+            assert c.add(x, k == 0)
     return c
 
 
@@ -211,9 +220,9 @@ def level1(args, fill):
     com = common_chunks(base)
     pages = [0x90, 0xA0, 0xB0]
     new = (charanim.extra(n, r, lambda v: 0, eng) or [{}])[-1]        # shapes drawn by code in the C64
-    tab, ch, lost, bad = gfx.sprites(base, r, end, pages, com, new)
-    if ch.n <= 172 and n != 1:          # the last pool is free for code
-        tab, ch, lost, bad = gfx.sprites(base, r, end, pages[:2], com, new)
+    tab, ch, lost, bad = gfx.sprites(base, r, end, pages, com, new, n)
+    if ch.n <= 172 and n not in (1, 5):          # the last pool is free for code
+        tab, ch, lost, bad = gfx.sprites(base, r, end, pages[:2], com, new, n)
     pools = len(ch.pages)
     p = program(base, r, n, pools)
     chars, scr, plist, pcol = panel(base)
@@ -229,9 +238,9 @@ def level1(args, fill):
         put(b, 0, 0xC0, levels.convert_char(r[0x86ac + 0xB2 * 8:][:8], r[0x8cac + 0xB2]))      # the green ball of level 4
         ch.write(b, 0x8000)
         b[0x1B80:0x1B80 + len(tab)] = tab
-    # addresses of the lists: where the panel characters leave room
-    z = [0x6800 + 160 * i for i in range(levels.ROWS)]
-    A[0x380:0x380 + 57] = bytes(v & 255 for v in z) + bytes(v >> 8 for v in z) + bytes((v >> 8) + 12 for v in z)
+    x = bytes.fromhex(eng['parts'])
+    for a in (0, 0x100, 0x300):
+        A[0x380 + a:0x3C0 + a] = x[a:a + 0x40].ljust(0x40, b'\0')
     # data of the level
     A[0x0800:0x1000] = r[0x7e00:0x8600]
     t = bytearray(r[0x7ac0:0x7e3a])
@@ -250,12 +259,19 @@ def level1(args, fill):
     A[0x1800:0x1800 + len(t)] = t
     p.emit('A', A, 0x8000)
     if n in BOSSLEVELS:
-        x = bytes.fromhex(eng['bosses'])
-        A[BOSSES - 0x8000:BOSSES - 0x8000 + len(x)] = x
+        x = bytes.fromhex(eng['boss4' if n == 4 else 'bosses'])
+        k = 0xC000 - BOSSES
+        A[BOSSES - 0x8000:0x4000] = x[:k]
+        A[0x580:0x5C0] = x[k:k + 64]
+        if n == 4:
+            A[0x780:0x7C0] = x[k + 64:k + 128]
+            A[0x3DD0:0x3ED0] = x[k + 128:]
     p.emit('B', B, 0x8000)
     x = bytes.fromhex(eng['sprites'])
-    assert SPRITES + len(x) <= 0xC000
-    B[SPRITES - 0x8000:SPRITES - 0x8000 + len(x)] = x
+    k = 0xC000 - SPRITES
+    B[SPRITES - 0x8000:0x4000] = x[:k]
+    for a in range(5):
+        B[0x380 + 256 * a:0x3C0 + 256 * a] = x[k + 64 * a:k + 64 * a + 64].ljust(64, b'\0')
     # map by columns
     m = bg['map']
     for x in range(levels.COLS if n != 3 else 0):
@@ -310,6 +326,8 @@ def level1(args, fill):
     F = bytearray(0x4000)
     com.write(F, 0xC000)
     p.emit('F', F, 0xC000)
+    x = bytes.fromhex(eng['collide'])
+    F[COLLIDE - 0xC000:COLLIDE - 0xC000 + len(x)] = x
     print('level %d: %d copies of animated characters, %d bytes' % (n, sum(map(len, bg['at'].values())), len(code)))
     info = ('level %d: %d runs, at most %d and %d DMA cycles per line, %.1f%% recoloured, %d sprite pieces, free A %d B %d F %d%s'
             % (n, bg['count'], *bg['worst'], 100 * bg['lost'] / bg['cells'], ch.n, *(p.sections[k].free() for k in 'ABF'),

@@ -8,6 +8,9 @@ DLL0=$1b00
 DLL1=$1b80
 PANLIST=$2680
 ROWS=19
+zlo=$1e38
+l0hi=$1cd0
+l1hi=$1ce3
 ZLEN=160
 LISTS=$6800
 BLKLIST=$1ffe                   ; always 0
@@ -55,6 +58,16 @@ mkdll:  ldx #fcode_end-fcode-1
         sta fetch,x
         dex
         bpl @f
+        ldx #ROWS-1
+@z:     lda llo,x               ; the same in both buffers
+        sta zlo,x
+        lda lhi,x
+        sta l0hi,x
+        clc
+        adc #$0c
+        sta l1hi,x
+        dex
+        bpl @z
         ldy #0
         ldx #15
         jsr blankz

@@ -18,6 +18,8 @@ CTRLV=$40               ; DMA on, 160A
 ROWS=19
 ZLEN=160                ; bytes of the list of one zone
 LISTS=$6800             ; 2 x 19 x ZLEN
+LIST0=LISTS
+LIST1=LISTS+$c00
 MAXB=80                 ; background: 20 runs
 MAXZ=ZLEN-6
 ; bank C: map (19 bytes per column) and level data; bank D: strips and runs
@@ -32,10 +34,11 @@ ANIMST=$BFD0
 pheld=$1ff1
 bosson=$1ff2             ; per buffer: its boss can be kept (src/bosses.s)
 BKEEP=$BED0
+OPTIONS=$8380           ; src/parts.s, in bank A: 64 bytes in each page of characters
+EXPLO=$8480
+COLLIDE=$DE28           ; src/collide.s
+INITV=$B800             ; src/init.s, in the bank of the sound
 BSPRITE=$BE30            ; src/sprites.s
-l0lo=$8380              ; addresses of the lists of the zones (in bank A, columns 128-184 of a page of characters)
-l0hi=$8393
-l1hi=$83a6
 EXTRA=$1f20              ; jump to bank A, or RTS
 SCROLLV=$1f25            ; jumps that level 3 changes
 VIEWV=$1f28
@@ -112,6 +115,12 @@ px=V+$a8                ; 15: X of each sprite in the last picture
 pc=V+$b8                ; 15: pictures that it has moved with the ground (up to 4)
 fd=V+$c8                ; what the ground has moved since then
 pf=V+$c9
+late=V+$ca              ; the last NMI had no new picture
+bmax=V+$cb              ; 2: longest list of runs of each buffer
+cross=V+$cd
+lost=V+$ce              ; picture when the last step was lost
+l0hi=V+$d0              ; 19: pages of the lists of each buffer (src/sound.s)
+l1hi=V+$e3              ; 19
 zend=$1e10              ; 2 x 19
 zlo=$1e38
 zhi=$1e4c
@@ -194,44 +203,54 @@ restart:                        ; (the variables of the level are ready)
         jsr G1425
         lda g281d
         jsr G0CD5
-        jsr VIEWV
-        lda #0
-        sta owed
-        sta want
         jsr sndb
         jsr MKDLL
         lda bank
         sta $8000
+        jsr VIEWV
+        lda #0
+        sta want
         jsr drawsw                ; both buffers
         jsr drawsw
         lda #3                  ; music of the level
         jsr music
-        jsr dmaon
+        jsr sndb
+        jsr INITV+3             ; picture on
+        jsr bank0_
 
+; one game step for every picture of the TV. The step of the next picture can be done while this one waits to be shown
 main:   lda vsync
-        cmp ticks
-        beq main
-        sec                     ; pictures since the last turn: 5 game steps every 6 of them (50 Hz)
+        sec
         sbc ticks
-        cmp #5                  ; (more than 4 are lost)
-        bcc @a
-        lda #4
-@a:     tax
+        cmp #$fe
+        beq main                ; already two steps ahead
+        tax
+        bmi @o
+        bne @a
+@o:     lda #1
+@a:     cmp #5                  ; more than 4 late are lost
+        bcc @b
         lda vsync
+        sbc #4
         sta ticks
-        lda owed
-        clc
-@b:     adc #5
-        dex
-        bne @b
-        sta owed
+        lda #4
+@b:     cmp #2
+        bcc @bb
+        tay
+        lda vsync
+        sbc lost
         cmp #6
-        bcc main
+        bcc @by
+        lda vsync
+        sta lost
+        inc ticks
+        dey
+@by:    tya
+@bb:    sta owed
 @c:     lda owed
-        cmp #6
-        bcc @d
-        sbc #6
-        sta owed
+        beq @d
+        dec owed
+        inc ticks
         jsr tick
         lda over
         beq @k
@@ -252,7 +271,24 @@ main:   lda vsync
         jsr drawsw
         lda #1
         sta ready
-        jmp main
+        lda late                ; has it missed the NMI? It can still be shown if the TV is in the vertical blank
+        beq @go
+        lda shown
+        eor #1
+        tax
+        lda dllow,x
+        bit MSTAT
+        bpl @go
+        sta DPPL
+        stx shown
+        lda #0
+        sta ready
+        sta late
+        lda drops
+        bne @m
+        dec drops+1
+@m:     dec drops
+@go:    jmp main
 @end:   lda #20
         sta intro
         lda g0310
@@ -303,27 +339,6 @@ dmaoff: lda #$7f
         lda #0
         sta ready
         rts
-dmaon:  bit MSTAT
-@v0:    bit MSTAT
-        bmi @v0
-@v1:    bit MSTAT
-        bpl @v1
-        lda #>DLL0
-        sta DPPH
-        lda #<DLL0
-        sta DPPL
-        lda #0
-        sta shown
-        sta nmiA
-        sta ready
-        lda #1
-        sta back
-        lda #20
-        sta intro
-        lda #CTRLV
-        sta CTRL
-        rts
-
 gameover:
         lda #1
         sta over
@@ -444,98 +459,12 @@ loadlevel:
         jmp bank0_
 
 ; ---- screen and run lists for the position $0201/$0202 (DMA is off)
-setview:
-        lda #<CMAP
-        sta mapp
-        lda #>CMAP
-        sta mapp+1
-        lda #<DRUN
-        sta runp
-        lda #>DRUN
-        sta runp+1
-        lda #0
-        ldx #3
-@v:     sta mcol,x              ; and rcol
-        dex
-        bpl @v
-        sta cam
-        sta bpend
-        sta bpend+1
-        ldx #ROWS*2-1
-@z:     sta zend,x
-        dex
-        bpl @z
-        jsr posn
-        sta bpos
-        sta bpos+1
-        ; run stream: columns 0..39 at the start, then one by one
-        ldx #40
-@r:     stx cnt
-        jsr readruns
-        jsr queue2
-        ldx cnt
-        dex
-        bne @r
-        ; map: 39 columns
-        ldx #0
-@m:     stx cnt
-        jsr readmap
-        jsr storecol
-        ldx cnt
-        inx
-        cpx #39
-        bne @m
-        ; advance until column $0201-$9A00 is the next one
-        lda g0201
-        sta kx
-        lda g0202
-        sec
-        sbc #$9a
-        sta ky
-@adv:   lda mcol
-        cmp kx
-        bne @go
-        lda mcol+1
-        cmp ky
-        beq @done
-@go:    jsr readmap
-        jsr readruns
-        jsr shift
-        ldx #38
-        jsr storecol
-        inc cam
-        jsr posn
-        sta newpos
-        lda #0
-        sta back
-        jsr advance
-        lda #1
-        sta back
-        jsr advance
-        jsr queue2
-        jmp @adv
-@done:  lda #0
-        sta back
-        sta scrolled
-        sta hasc
-        sta chw
-        sta chr0
-        sta chr0+1
-        ; next column ready in the buffers
-        jsr readmap
-        jsr readruns
-        lda #1
-        sta hasc
-        rts
-
-queue2: lda #0
-        sta back
-        jsr posn
-        sta newpos
-        jsr append
-        lda #1
-        sta back
-        jmp append
+setview:                        ; (src/init.s)
+        lda #SNDBANK
+        sta bank
+        sta $8000
+        jsr INITV
+        jmp bank0_
 
 posn:   lda cam                 ; 4*cam - fine
         asl
@@ -678,7 +607,7 @@ tick:   jsr input
         jsr SCROLLV
         lda g024c
         bne @boss
-        jsr G17FB
+        jsr COLLIDE
         jmp @c
 @boss:  jsr G5902
 @c:     lda $24+$C3
@@ -1067,6 +996,10 @@ gap:    lda t0
         adc #4
         sta zcur,x
         ldy back
+        cmp bmax,y
+        bcc @bm
+        sta bmax,y
+@bm:    cpy #0
         beq @b0
         sta zend+ROWS,x
         bne @ok
@@ -1105,27 +1038,32 @@ draw:   jsr BEFOREV
         bne @np
         lda #1
         sta want
-@np:    ldy back
+@np:    lda #4                  ; longest list
+        sta t0
         ldx #ROWS-1
-        lda back
+        ldy back
         beq @b0
-@b1:    lda l0lo,x
-        sta zlo,x
-        lda l1hi,x
+@b1:    lda l1hi,x              ; (zlo never changes: src/sound.s)
         sta zhi,x
         lda zend+ROWS,x
         sta zcur,x
-        dex
+        cmp t0
+        bcc @n1
+        sta t0
+@n1:    dex
         bpl @b1
-        bmi @go
-@b0:    lda l0lo,x
-        sta zlo,x
-        lda l0hi,x
+        bmi @en
+@b0:    lda l0hi,x
         sta zhi,x
         lda zend,x
         sta zcur,x
-        dex
+        cmp t0
+        bcc @n0
+        sta t0
+@n0:    dex
         bpl @b0
+@en:    lda t0
+        sta bmax,y
 @go:    jsr changes
         jsr boss
         jsr cells
@@ -1152,26 +1090,69 @@ advance:
         bne @go
         rts
 @go:    sta delta
+        lda bpos,x
+        eor newpos
+        lsr
+        lsr
+        sta cross
         lda newpos
         sta bpos,x
-        ldx #ROWS-1
+        lda #0
+        sta bosson,x            ; the next loop also changes what is after the runs
+        ldy delta
+        cpy #4
+        bcc @fast
+        jmp @slow
+@fast:  ldx back                ; one pixel at a time, the same run of all the zones together
+        bne @f1
+        ldx bmax
+@f0:
+.repeat ROWS,i
+        dec LIST0+i*ZLEN+3-4,x
+.endrepeat
+        dex
+        dex
+        dex
+        dex
+        bne @f0
+        beq @f
+@f1:    ldx bmax+1
+@f2:
+.repeat ROWS,i
+        dec LIST1+i*ZLEN+3-4,x
+.endrepeat
+        dex
+        dex
+        dex
+        dex
+        bne @f2
+@f:     dey
+        beq @f3
+        jmp @fast
+@f3:    lda cross               ; the runs leave when a whole column has gone
+        bne @slow
+        rts
+@slow:  ldx #ROWS-1
         stx cur
 @zone:  ldx cur
         lda back
         beq @b0
-        lda l0lo,x
+        lda zlo,x
         sta p
         lda l1hi,x
         sta p+1
         lda zend+ROWS,x
         jmp @s
-@b0:    lda l0lo,x
+@b0:    lda zlo,x
         sta p
         lda l0hi,x
         sta p+1
         lda zend,x
 @s:     beq @next
         sta t0
+        lda delta
+        cmp #4
+        bcc @chk                ; already done
         ldy #3
 @m:     lda (p),y
         sec
@@ -1249,13 +1230,13 @@ append: ldx rcol
         ldy qrow,x
         lda back
         beq @b0
-        lda l0lo,y
+        lda zlo,y
         sta p
         lda l1hi,y
         sta p+1
         lda zend+ROWS,y
         jmp @s
-@b0:    lda l0lo,y
+@b0:    lda zlo,y
         sta p
         lda l0hi,y
         sta p+1
@@ -1336,7 +1317,7 @@ cells:  lda g020c
         jsr cell
 @c1:    lda g242f,x
         beq @c2
-        jsr explosion
+        jsr EXPLO
 @c2:    dex
         bpl @c
         ldx #9
@@ -1407,40 +1388,6 @@ cells:  lda g020c
 @g2:    dec s5
         bne @f
 @f1:    rts
-
-explosion:                      ; slot X: 2447 wide, 244D high
-        lda g2435,x
-        sta s2
-        lda g243b,x
-        sta s3
-        lda g244d,x
-        sta s5
-@r:     lda s2
-        sta q
-        ldy g2441,x
-        lda g2447,x
-        sta s4
-@c:     lda s3
-        cpy #40
-        bcs @n
-        sty s1
-        jsr cell
-        ldy s1
-@n:     iny
-        dec s4
-        bne @c
-        lda s2
-        clc
-        adc #40
-        sta s2
-        bcc @d
-        inc s3
-@d:     lda s3
-        cmp #$63
-        bcs @x
-        dec s5
-        bne @r
-@x:     rts
 
 ; one character: q (low), A = row address, Y = column. Keeps X
 cell:   sta q+1
@@ -1525,18 +1472,16 @@ boss:   lda g024c
         sta bosson
         sta bosson+1
         rts
-@a:     lda level               ; the parts of the bosses of levels 4 and 5 move on their own: always drawn
-        sec
-        sbc #3
-        cmp #2
-        bcc @d
+@a:     lda level               ; the boss of level 5 changes in each step: always drawn
+        cmp #4
+        beq @d
         jsr BKEEP
         bcs @x
 @d:
         jsr bank1_
         jsr BSPRITE
         jsr bank0_
-        jmp BKEEP+3             ; (in levels 4 and 5 it is not used)
+        jmp BKEEP+3
 @x:     rts
 
 actors: lda g024c
@@ -1620,37 +1565,13 @@ actors: lda g024c
         lda cnt
         cmp #1
         bne @sn
-        jsr options
+        jsr OPTIONS
 @sn:    dec cnt
         bpl @s
         rts
 
-options:                        ; the two bits over and under the ship
-        lda g3079
-        beq @2
-        lda bitf
-        clc
-        adc #$40+184
-        sta kshape
-        lda SHD00+3
-        sta ky
-        jsr @p
-@2:     lda g307a
-        beq @x
-        ldx bitf
-        lda bitrev,x
-        sta kshape
-        lda SHD00+3
-        clc
-        adc #32
-        sta ky
-@p:     lda SHD10
-        and #2
-        cmp #1
-        lda SHD00+2
-        jmp sprite
-@x:     rts
-bitrev: .byte $40+184+4,$40+184+3,$40+184+2,$40+184+1,$40+184+0,$40+184+7,$40+184+6,$40+184+5
+dllow:  .byte <DLL0,<DLL1
+
 
 bits:   .byte 1,2,4,8,16,32,64,128
 
@@ -1805,8 +1726,10 @@ nmi:    pha
         sta shown
         lda #0
         sta ready
+        sta late
         beq @k
-@late:  inc drops
+@late:  inc late
+        inc drops
         bne @k
         inc drops+1
 @k:     lda shown

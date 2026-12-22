@@ -85,7 +85,7 @@ ydir=ylen+24
         lda #18
         sta row
 @row:   ldx row
-        lda l0lo,x
+        lda zlo,x
         sta p
         lda back
         beq @b0

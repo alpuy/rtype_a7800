@@ -39,8 +39,9 @@ Controles: palanca = mover, botón 1 = disparar (mantener = rayo), botón 2 o SE
 - `test/profile.lua`: en qué rutinas se va el tiempo del procesador.
 - `src/level3.s`, `tool/ship.py`: la nave gigante. `src/sprites.s`: sprites de los jefes. `src/screens.s`, `tool/screens.py`: título y final.
 - `src/bosses.s`, `test/bosses.py`: jefes que se conservan de una imagen a otra, y su prueba. `test/motion.lua`, `test/motion.py`: sprites que tiemblan.
+- `src/boss4.s`: lo mismo para el jefe 4, por grupos. `src/collide.s`: colisiones. `src/init.s`, `src/parts.s`: partes del motor en otros bancos. `test/pace.lua`: reparto del tiempo de cada cuadro.
 - `src/sound.s`, `tool/music.py`, `tool/pokey.py`: reproductor, lectura del formato musical y conversión.
 - `tool/viewer7800.py`, `src/viewer.s`, `test/check.py`: visor de niveles del hito 1 y su prueba píxel a píxel.
 
-Documentos: [análisis del juego](docs/01-analisis-c64.md) , [motor del visor](docs/02-motor-y-plan.md) , [versión jugable](docs/03-version-jugable.md), [sonido y jefes](docs/04-sonido-y-jefes.md) y [nivel 3, velocidad y pantallas](docs/05-nivel-3-velocidad-y-pantallas.md).
+Documentos: [análisis del juego](docs/01-analisis-c64.md) , [motor del visor](docs/02-motor-y-plan.md) , [versión jugable](docs/03-version-jugable.md), [sonido y jefes](docs/04-sonido-y-jefes.md), [nivel 3, velocidad y pantallas](docs/05-nivel-3-velocidad-y-pantallas.md) y [hacia las 60 imágenes](docs/06-sesenta-imagenes.md).
 La técnica general está en [GiannaSis_A7800](https://github.com/alpuy/GiannaSis_A7800).

@@ -25,6 +25,8 @@ cambia está libre. Una voz puede seguir en otro banco (`$E0` + banco, direcció
 
 ## Velocidad
 
+(Cifras del hito 4; las actuales están en [06](06-sesenta-imagenes.md).)
+
 - El bucle descartaba pasos si una imagen tardaba más de dos cuadros; ahora admite cuatro.
 - Los sprites se escriben por zonas. En los jefes, los cinco de cada fila van juntos (`src/sprites.s`).
 

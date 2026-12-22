@@ -45,7 +45,7 @@ carácter del mapa (`$1FF1`): solo el hueco debe borrar un tramo.
 
 - 20 tramos de fondo por fila. El nivel 7 llega justo a 20.
 - La animación usa hasta unas 30 líneas de la NMI (nivel 1, estrellas en `$B2`, con 110 copias en las tiras).
-- El objetivo son 250 pasos cada 300 imágenes; en las zonas cargadas baja a unos 150-180.
+- Velocidad: [06](06-sesenta-imagenes.md).
 
 ## Pendiente
 
