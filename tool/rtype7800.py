@@ -16,28 +16,30 @@ import gamecode
 import gfx
 import levels
 import pokey
+import ship
 import unpack
 from reasm import Item
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'src')
 ENGINE = os.path.join(HERE, 'engine.json')
-LEVELS = (1, 2, 4, 5, 6, 7, 8)          # level 3 has no map: the game builds the giant ship with code
+LEVELS = (1, 2, 3, 4, 5, 6, 7, 8)
 NTSC = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]   # nearest colours
 ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F, FORCEROW=0xF052)
 # entry points of the original code: jump tables at the start of every section
 JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
+SOUNDBANK = 11
 BASEOF = dict(F=0xE800, A=0xA800, B=0x8800)
 
 
-def holes(pools):
+def holes(pools, n=0):
     return dict(F=[(0xE800, 0xF040), (0xC800, 0xD000), (0xD800, 0xE000)],
-                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, 0xC000)],
+                A=[(0xA800, 0xB000), (0xB800 if pools > 2 else 0xB000, ship.ORG if n == 3 else 0xC000)],
                 B=[(0x8800, 0x9000), (0xA800, 0xB000), (0xB800, 0xC000)])
 
 
 def program(base, r, n, pools):
-    return gamecode.build(base, r, n, ENTRY, holes(pools), JUMPS)
+    return gamecode.build(base, r, n, ENTRY, holes(pools, n), JUMPS)
 
 
 def write_inc(p, text):
@@ -56,6 +58,9 @@ def write_inc(p, text):
     for a in (0x10, 0x15, 0x27):
         out.append('SHD%02X=$%04x' % (a, gamecode.SHADOW + a))
     open(os.path.join(SRC, 'game.inc'), 'w').write('\n'.join(out) + '\n')
+
+
+OWN3 = ('p', 'q', 'r', 'view', 'copy', 'scroll', 'eright', 'eleft', 'evert', 'shiprow')     # names of level3.s
 
 
 def assemble(p):
@@ -78,36 +83,54 @@ def assemble(p):
         snd = os.path.join(t, 's.bin')
         subprocess.run(['ca65', 'sound.s', '-o', o], check=True, cwd=SRC)
         subprocess.run(['ld65', '-C', 'sound.cfg', o, '-o', snd], check=True, cwd=SRC)
-        json.dump(dict(code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
+        # level 3 (src/level3.s) uses variables and routines of the engine, and variables of its level
+        p3 = program(*assemble.level3, 3, 2)
+        src = open(os.path.join(SRC, 'level3.s')).read()
+        inc = ['; written by tool/rtype7800.py --assemble']
+        own = set(re.findall(r'^(\w+)=', src, re.M))
+        for w in sorted(set(re.findall(r'\b[A-Za-z]\w*\b', re.sub(r';.*', '', src)))):
+            x = re.fullmatch(r'v([0-9a-f]{4})', w)
+            if x:
+                inc.append('%s=$%04x' % (w, p3.amap(int(x[1], 16))))
+            elif w in syms and w not in own and w not in OWN3:
+                inc.append('%s=$%04x' % (w, syms[w]))
+        open(os.path.join(SRC, 'level3.inc'), 'w').write('\n'.join(inc) + '\n')
+        l3 = os.path.join(t, 'l.bin')
+        subprocess.run(['ca65', 'level3.s', '-o', o], check=True, cwd=SRC)
+        subprocess.run(['ld65', '-C', 'level3.cfg', o, '-o', l3], check=True, cwd=SRC)
+        json.dump(dict(level3=open(l3, 'rb').read()[:-1].hex(), code=open(b, 'rb').read().hex(), sound=open(snd, 'rb').read()[:-1].hex(), symbols=syms), open(ENGINE, 'w'))
 
 
-def sound(rom, images, code):
-    """banks 8-10: the player in all of them, and the tunes shared out"""
-    head = 7 * 11 + 1 + 2 * pokey.EFFECTS
-    banks = [pokey.Packer(0x8000 + len(code) + head) for _ in range(3)]
-    room = 0x4000 - len(code) - head
-    # (entry, voices of the tune); the short ones are the same in all the levels
-    jobs = [(i, pokey.tune(images[0], i)) for i in range(3)]
-    jobs += [(3 + n - 1, pokey.tune(im, 3)) for n, im in zip(LEVELS, images)]
-    size = {e: len(pokey.Packer(0).add_tune(t)[1]) for e, t in jobs}
-    table = bytearray(head)
-    for e, t in sorted(jobs, key=lambda j: -size[j[0]]):
-        b = min((i for i in range(3) if len(banks[i].data) + size[e] <= room), key=lambda i: room - len(banks[i].data) - size[e])
-        starts, _ = banks[b].forget().add_tune(t)       # (a dictionary for each one: together they pack worse)
-        table[7 * e] = 8 + b
-        for x, a in enumerate(starts):
-            table[7 * e + 1 + 2 * x:7 * e + 3 + 2 * x] = a.to_bytes(2, 'little')
-    b = min(range(3), key=lambda i: len(banks[i].data))
-    table[77] = 8 + b
-    banks[b].forget()
+def sound(rom, free, images, code):
+    """the player, in the second half of bank 11; every voice of a tune and the effects, where there is room"""
+    head = 9 * 11 + 3 * pokey.EFFECTS
+    at = SOUNDBANK * 0x4000 + 0x2000
+    assert all(free[at:at + len(code) + head])
+    for i in range(at, at + len(code) + head):
+        free[i] = 0
+    # places: (first, size) inside a bank
+    places = []
+    for m in re.finditer(rb'\x01{100,}', bytes(free)):
+        a, e = m.span()
+        while a < e:
+            z = min(e, (a // 0x4000 + 1) * 0x4000)
+            if z - a >= 100:
+                places.append((a, z - a))
+            a = z
+    k = pokey.Packer(rom, places)
+    table = bytearray()
+    # the short ones are the same in all the levels
+    for t in [pokey.tune(images[0], i) for i in range(3)] + [pokey.tune(im, 3) for im in images]:
+        for x, v in enumerate(t[0]):
+            b, a = k.voice(pokey.records(v[:t[1]], x == 0), pokey.records(v[t[1]:], x == 0))
+            table += bytes([b, a & 255, a >> 8])
+    k.forget()
     for i in range(pokey.EFFECTS):
-        a = banks[b].stream(pokey.records(pokey.effect(images[0], i), False), b'\xC1')
-        table[78 + 2 * i:80 + 2 * i] = a.to_bytes(2, 'little')
-    for i, k in enumerate(banks):
-        d = code + table + k.data
-        assert len(d) <= 0x4000, 'the music does not fit'
-        rom[(8 + i) * 0x4000:(8 + i) * 0x4000 + len(d)] = d
-    print('sound: %d effects, free %s' % (pokey.EFFECTS, ' '.join(str(room - len(k.data)) for k in banks)))
+        b, a = k.once(pokey.records(pokey.effect(images[0], i), False))
+        table += bytes([b, a & 255, a >> 8])
+    assert len(table) == head
+    rom[at:at + len(code) + head] = code + table
+    print('sound: %d effects, %d bytes of %d in the holes' % (pokey.EFFECTS, k.used, sum(p[1] for p in places)))
 
 
 def put(buf, page, x, data):
@@ -156,6 +179,13 @@ def common_chunks(base):
 
 
 def level(args):
+    """banks of a level, its part of the fixed one, a message, and 1 for each byte that is not used"""
+    a, f, info = level1(args, 0)
+    b, _, _ = level1(args, 255)
+    return a, f, info, bytes(x != y for x, y in zip(a, b))
+
+
+def level1(args, fill):
     base, r, rng, n = args
     eng = json.load(open(ENGINE))
     end = max(b for a, b in rng if a >= 0xe000) if isinstance(rng[0], tuple) else rng[2][1]
@@ -169,7 +199,7 @@ def level(args):
     pools = len(ch.pages)
     p = program(base, r, n, pools)
     chars, scr, plist, pcol = panel(base)
-    A, B, C, D = (bytearray(0x4000) for _ in range(4))
+    A, B, C, D = (bytearray([fill] * 0x4000) for _ in range(4))
     # characters: 0-127 panel, 192-255 shots and explosions
     for b in (A, B):
         for c in range(128):
@@ -201,7 +231,7 @@ def level(args):
     p.emit('B', B, 0x8000)
     # map by columns
     m = bg['map']
-    for x in range(levels.COLS):
+    for x in range(levels.COLS if n != 3 else 0):
         for y in range(levels.ROWS):
             C[x * 19 + y] = m[y * levels.COLS + x]
     C[0x2800:0x2800 + len(p.ram)] = p.ram
@@ -223,16 +253,33 @@ def level(args):
     if more:
         A[more[0] - 0x7600:more[0] - 0x7600 + len(more[2])] = more[2]
     C[charanim.ORG - 0x8000:charanim.ORG - 0x8000 + len(code)] = code
+    state = bytearray(state)
+    if n == 3:
+        code3 = bytes.fromhex(eng['level3'])
+        data, mixed = ship.data(r, bg, ship.ORG + len(code3))
+        assert not mixed, 'characters that behave differently share their drawing'
+        code3 += data
+        assert ship.ORG + len(code3) <= 0xC000, 'level 3: %d bytes too long' % (ship.ORG + len(code3) - 0xC000)
+        A[ship.ORG - 0x8000:ship.ORG - 0x8000 + len(code3)] = code3
+        for i in range(3):              # movements
+            assert A[0x80 + 256 * i:0xB0 + 256 * i] == bytes([fill] * 48)
+            A[0x80 + 256 * i:0xB0 + 256 * i] = r[0x3AE4 + 48 * i:][:48]
+        go = ship.ORG + 3, ship.ORG, ship.ORG + 6
+    else:
+        go = eng['symbols']['scroll'], eng['symbols']['setview'], None
+    state[37:46] = b''.join(b'\x4C' + a.to_bytes(2, 'little') if a else b'\x60\0\0' for a in go)
+    state[46] = 26
     C[charanim.STATE - 0x8000:charanim.STATE - 0x8000 + 48] = state
     # strips and runs
     D[0:0x2000] = bg['pool']
     at = [[] for _ in range(levels.COLS)]
-    for y, line in enumerate(bg['runs']):
+    for y, line in enumerate(bg['runs'] if n != 3 else []):
         for x, w, q, s in line:
             at[x].append(bytes([y, s & 255, 0x40 + (s >> 8) * 8, q << 5 | (32 - w)]))
     s = b''.join(bytes([len(l)]) + b''.join(l) for l in at)
     assert len(s) <= 0x2000, 'runs: %d' % len(s)
-    D[0x2000:0x2000 + len(s)] = s
+    if n != 3:
+        D[0x2000:0x2000 + len(s)] = s
     F = bytearray(0x4000)
     com.write(F, 0xC000)
     p.emit('F', F, 0xC000)
@@ -252,25 +299,34 @@ def main():
     base = unpack.main_image(files)
     imgs = {n: unpack.level_image(files, n, base) for n in LEVELS}
     if '--assemble' in sys.argv:
+        assemble.level3 = base, imgs[3][0]
         assemble(program(base, imgs[1][0], 1, 3))
     eng = json.load(open(ENGINE))
     rom = bytearray(0x80000)
-    fixed, last = None, b''
+    free = bytearray(0x80000)
+    fixed, last = None, None
     with ProcessPoolExecutor() as ex:
-        for n, (b, f, info) in zip(only, ex.map(level, [(base, *imgs[n], n) for n in only])):
+        for n, (b, f, info, un) in zip(only, ex.map(level, [(base, *imgs[n], n) for n in only])):
             print(info)
-            rom[(n - 1) * 0x10000:n * 0x10000 if n < 8 else 0x7C000] = b if n < 8 else b[:0xC000]
+            z = 0xC000 if n == 8 else 0x10000
+            rom[(n - 1) * 0x10000:(n - 1) * 0x10000 + z] = b[:z]
+            free[(n - 1) * 0x10000:(n - 1) * 0x10000 + z] = un[:z]
             if n == 8:
-                last = b[0xC000:]
+                last = b[z:], un[z:]
             assert fixed in (None, f), 'the fixed bank depends on the level'
             fixed = f
-    # level 3 is missing: its banks (8-11) hold the strips of level 8, which would fall in the fixed bank
-    rom[0x2C000:0x2C000 + len(last)] = last
+    if last:
+        # the strips of level 8 would fall in the fixed bank: they go where level 3 has no map
+        size = len(last[1].rstrip(b'\1'))
+        at = 10 * 0x4000
+        assert all(free[at:at + size]), 'no room for the strips of level 8: %x' % size
+        rom[at:at + size] = last[0][:size]
+        free[at:at + size] = last[1][:size]
     f = bytearray(fixed)
     code = bytes.fromhex(eng['code'])
     f[0x3040:0x4000] = code
     rom[0x7C000:0x80000] = f
-    sound(rom, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']))
+    sound(rom, free, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']))
     h = bytearray(128)
     h[0] = 1
     h[1:17] = b'ATARI7800'.ljust(16, b'\0')

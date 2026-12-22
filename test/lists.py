@@ -15,7 +15,31 @@ S = json.load(open(os.path.join(H, '..', 'tool', 'engine.json')))['symbols']
 wrong = changed = seen = 0
 near = d[S['rcol']] + 256 * d[S['rcol'] + 1] - 41         # (the game's own counter goes on when the map has stopped)
 cam = near + (d[S['cam']] - near + 128) % 256 - 128
-for b in (d[S['shown']],):           # the buffer on the screen: the other one may be half drawn
+if n == 3:                              # the ship: where the script of the level says, and the characters of its screen
+    import gamecode
+    L = gamecode.LEVELVARS
+    b = d[S['shown']]
+    left, top = d[L + 16 + b], d[L + 18 + b]
+    a, w, h = levels.SHIP
+    at = lambda x, y: r[a + y * w + x] if 0 <= x < w and 0 <= y < h else 0
+    pos = 256 - d[S['bpos'] + b] & 255              # fine position
+    for y in range(19):
+        z, line = 0x6800 + b * 0xC00 + y * 160, {}
+        for i in range(0, d[S['zend'] + b * 19 + y], 4):
+            lo, pw, hi, x = d[z + i:z + i + 4]
+            for k in range(32 - (pw & 31)):
+                line[(x - (256 if x >= 164 else 0)) + 4 * k] = bytes(d[(hi + 7 - j) * 256 + lo + k] for j in range(8))
+        for col in range(39):
+            c = at(left + col - 40, top + y - 9)
+            seen += 1
+            if line.get(col * 4 + pos, bytes(8)) != ch[c]:
+                wrong += 1
+                if wrong < 6 and '-v' in sys.argv:
+                    print('  row', y, 'column', col, 'char %02x' % c)
+            if (left, top) == (d[L + 14], d[L + 15]) and ch[d[0x6000 + 40 * y + col]] != ch[c]:
+                changed += 1            # (shots on the screen, which the game puts back later)
+    cam = left
+for b in (d[S['shown']],) if n != 3 else ():           # the buffer on the screen: the other one may be half drawn
     pos = d[S['bpos'] + b]
     # column of the left border: nearest to the camera with the same low bits
     c0 = min(range(cam * 4 - 100, cam * 4 + 104), key=lambda v: (((v & 255) != pos), abs(v - cam * 4)))

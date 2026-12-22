@@ -30,14 +30,18 @@ DRUN=$A000
 ANIMATE=$AF00           ; changes the characters (tool/charanim.py)
 ANIMST=$BFD0
 EXTRA=$1f20              ; jump to bank A, or RTS
+SCROLLV=$1f25            ; jumps that level 3 changes
+VIEWV=$1f28
+BEFOREV=$1f2b
+YADJ=$1f2e               ; Y of the first line for the sprites
 anim=$1f00               ; its variables; +0 = steps done
 FIRSTLIVES=3
 MUSREQ=$1f50             ; src/sound.s
 FXREQ=$1f51
 JTIME=$1f7c              ; time left of a jingle
-SNDBANK=8
-PLAY=$8000
-MKDLL=$8003
+SNDBANK=11
+PLAY=$A000
+MKDLL=$A003
 
 ; ---- scratch zero page (used by the original only inside one routine)
 p=$da
@@ -215,7 +219,7 @@ restart:                        ; (the variables of the level are ready)
         jsr G1425
         lda g281d
         jsr G0CD5
-        jsr setview
+        jsr VIEWV
         lda #0
         sta owed
         sta want
@@ -233,14 +237,13 @@ restart:                        ; (the variables of the level are ready)
         jsr dmaon
 
 main:   lda vsync
-@w:     cmp vsync
-        beq @w
+        cmp ticks
+        beq main
         sec                     ; pictures since the last turn: 5 game steps every 6 of them (50 Hz)
-        lda vsync
         sbc ticks
-        cmp #3
+        cmp #5                  ; (more than 4 are lost)
         bcc @a
-        lda #2
+        lda #4
 @a:     tax
         lda vsync
         sta ticks
@@ -291,10 +294,7 @@ main:   lda vsync
         cpx #8
         bcc @n
         ldx #0
-@n:     cpx #2                  ; level 3 is not converted yet
-        bne @o
-        inx
-@o:     stx level
+@n:     stx level
         lda #0
         sta g0232
         jmp startlevel
@@ -383,9 +383,9 @@ setbank:                        ; X = 0-3
         asl
         stx t0
         ora t0
-        cmp #31                 ; bank D of level 8 is in the place of level 3
+        cmp #31                 ; bank D of level 8 shares bank 10
         bne @k
-        lda #11
+        lda #10
 @k:     sta bank
         sta $8000
         rts
@@ -702,9 +702,9 @@ shift:  ldx #0                  ; screen one column to the left
 
 ; ---- game step
 tick:   jsr input
-        jsr scroll
         ldx #0
         jsr setbank
+        jsr SCROLLV
         lda g024c
         bne @boss
         jsr G17FB
@@ -1117,7 +1117,8 @@ bosscol:                        ; colours of the boss after a hit
 
 ; ============================================================ picture
 ; every zone of the back buffer: background runs (kept from picture to picture), characters, sprites, end mark
-draw:   lda g020c
+draw:   jsr BEFOREV
+        lda g020c
         jsr posn
         sta newpos
         jsr advance
@@ -1666,7 +1667,7 @@ sprite: ror
         bcc @x
 @in:    lda ky
         sec
-        sbc #26
+        sbc YADJ
         bcc @x
         sta t0
         and #7

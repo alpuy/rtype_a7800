@@ -132,7 +132,7 @@ def tiles(r, base, n):
     set ($E000): lower part of level 1 (the change is in the middle of row 8: +$200) and boss of level 2, which also has
     other colours. $400-$403: four cells of that boss that are animated."""
     m = levels.build_map(r, n)
-    ch, col = levels.level_chars(base, r)
+    ch, col = levels.level_chars(base, r, n)
     pad = [bytes(8)] * 0x304, [None] * 0x304
     ch, col = ch + pad[0], col + pad[1]
     t = list(m)

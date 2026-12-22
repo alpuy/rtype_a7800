@@ -95,26 +95,48 @@ def records(states, wide):
 
 
 class Packer:
-    """bytes at `base`; streams share what repeats, in the same or in another stream"""
-    def __init__(self, base):
-        self.base, self.data = base, bytearray()
-        self.recs, self.grams = [], {}                      # records written as they are: (address, record), None between runs
+    """Writes the streams in the free places of the banks, [(position in the ROM, size)]: a stream that does not fit goes on in
+    the next place (0xE0 + bank, address). A stream repeats what it has already said in the same place (0x80 + n, address)."""
+    def __init__(self, rom, places):
+        self.rom, self.places = rom, [list(p) for p in sorted(places, key=lambda p: -p[1])]
+        self.used = 0
+        self.forget()
 
     def forget(self):
-        self.recs, self.grams = [], {}
-        return self
+        self.recs, self.grams = [], {}                      # records written as they are: (address, record), None between runs
 
-    def lit(self, r):
-        self.recs.append((self.base + len(self.data), r))
-        self.data += r
-        if len(self.recs) >= 3 and None not in self.recs[-3:]:
-            self.grams.setdefault(tuple(x[1] for x in self.recs[-3:]), []).append(len(self.recs) - 3)
+    def here(self):
+        a = self.places[0][0]
+        return a // 0x4000, 0x8000 + a % 0x4000
 
-    def stream(self, recs, end):
-        start = self.base + len(self.data)
+    def write(self, d):
+        a, _ = self.places[0]
+        self.rom[a:a + len(d)] = d
+        self.places[0][0] += len(d)
+        self.places[0][1] -= len(d)
+        self.used += len(d)
+
+    def far(self, to):
+        self.write(bytes([0xE0 + to[0], to[1] & 255, to[1] >> 8]))
+
+    def room(self):
+        """for one thing more and the jump to another place"""
+        if self.places[0][1] < 6:
+            old = self.places[0]
+            assert len(self.places) > 1, 'the music does not fit'
+            a = self.places[1][0]
+            self.far((a // 0x4000, 0x8000 + a % 0x4000))
+            assert old[1] >= 0
+            self.places.pop(0)
+            self.forget()
+
+    def stream(self, recs):
+        self.room()
+        start = self.here()
         self.recs.append(None)
         i = 0
         while i < len(recs):
+            self.room()
             best, at = 0, None
             for k in self.grams.get(tuple(recs[i:i + 3]), ()):
                 n = 3
@@ -124,24 +146,31 @@ class Packer:
                     best, at = n, self.recs[k][0]
             if best and sum(map(len, recs[i:i + best])) > 3:
                 self.recs.append(None)
-                self.data += bytes([0x80 + best, at & 255, at >> 8])
+                self.write(bytes([0x80 + best, at & 255, at >> 8]))
                 i += best
             else:
-                self.lit(recs[i])
+                self.recs.append((self.here()[1], recs[i]))
+                self.write(recs[i])
+                if len(self.recs) >= 3 and None not in self.recs[-3:]:
+                    self.grams.setdefault(tuple(x[1] for x in self.recs[-3:]), []).append(len(self.recs) - 3)
                 i += 1
         self.recs.append(None)
-        self.data += end
         return start
 
-    def add_tune(self, t):
-        """addresses of the three voices, data so far"""
-        voices, back = t
-        starts = []
-        for x, v in enumerate(voices):
-            starts.append(self.stream(records(v[:back], x == 0), b''))
-            a = self.stream(records(v[back:], x == 0), b'')     # the part that repeats starts with everything set
-            self.data += bytes([0xC0, a & 255, a >> 8])
-        return starts, self.data
+    def voice(self, first, again):
+        """a voice of a tune: its start; the part that repeats has everything set"""
+        self.forget()
+        start = self.stream(first)
+        loop = self.stream(again)
+        self.room()
+        self.far(loop)
+        return start
+
+    def once(self, recs):
+        start = self.stream(recs)
+        self.room()
+        self.write(b'\xC1')
+        return start
 
 
 def tune(image, n):

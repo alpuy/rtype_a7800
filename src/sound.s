@@ -1,5 +1,5 @@
-; Player of the music and effects packed by tool/pokey.py. The same code is at $8000 in the three sound banks, so
-; that it can go from one to another while it runs. Called from the NMI in every picture.
+; Player of the music and effects packed by tool/pokey.py. The code is in the second half of bank 11; the data, wherever
+; there was room: a routine in RAM reads them. Called from the NMI in every picture.
 .setcpu "6502"
 p=$da                           ; saved by the NMI
 level=$1c06
@@ -30,14 +30,32 @@ jtime=S+44                      ; time left of tunes 1 and 2, in 1/25 s
 half=S+45
 SHIP=$1dd0                      ; x, y of the sprites
 .import __DATA_LOAD__
-TUNES=__DATA_LOAD__             ; bank, 3 addresses (low, high)
-FXBANK=TUNES+7*11
-FXTAB=FXBANK+1
+TUNES=__DATA_LOAD__             ; 3 voices: bank, address
+FXTAB=TUNES+9*11                ; bank, address
+HERE=11
+fetch=$1f80                     ; code
+rec=fetch+fcode_end-fcode       ; 3 bytes read by it
 
 .segment "CODE"
         jmp sound
+        jmp mkdll
+fcode:  sta $8000               ; copied to RAM: 3 bytes from (p) of bank A
+        ldy #2
+@l:     lda (p),y
+        sta a:fetch+fcode_end-fcode,y
+        dey
+        bpl @l
+        lda #HERE
+        sta $8000
+        rts
+fcode_end:
 ; the lists of lists of the two buffers (moved here from the engine, for room)
-mkdll:  ldy #0
+mkdll:  ldx #fcode_end-fcode-1
+@f:     lda fcode,x
+        sta fetch,x
+        dex
+        bpl @f
+        ldy #0
         ldx #15
         jsr blankz
         ldx #4
@@ -97,14 +115,16 @@ lhi:    .repeat ROWS,i
 
 sound:  lda fxreq
         beq @m
+        sta p
         asl
+        adc p
         tay
+        lda FXTAB-3,y
+        sta vbank+3
         lda FXTAB-2,y
         sta vlo+3
         lda FXTAB-1,y
         sta vhi+3
-        lda FXBANK
-        sta vbank+3
         lda #0
         sta fxreq
         sta vwait+3
@@ -142,28 +162,26 @@ sound:  lda fxreq
         clc
         adc level
         tay
-@i:     sty p                   ; x 7
+@i:     sty p                   ; x 9
         tya
         asl
         asl
         asl
-        sec
-        sbc p
+        adc p
         tay
         ldx #0
-@v:     lda TUNES+1,y
+@v:     lda TUNES,y
+        sta vbank,x
+        lda TUNES+1,y
         sta vlo,x
         lda TUNES+2,y
         sta vhi,x
         iny
         iny
+        iny
         inx
         cpx #3
         bcc @v
-        lda TUNES-6,y
-        sta vbank
-        sta vbank+1
-        sta vbank+2
 @t:     lda acc                 ; 50 Hz
         clc
         adc #213
@@ -205,11 +223,10 @@ voice:  lda vhi,x
 @go:    sta p+1
         lda vlo,x
         sta p
-        lda vbank,x
-        sta $8000
-read:   ldy #0
-        lda (p),y
-        iny
+read:   lda vbank,x
+        jsr fetch
+        ldy #1
+        lda rec
         cmp #$40
         bcs @ctl
         sta vwait,x
@@ -229,12 +246,12 @@ read:   ldy #0
         pla
         and #$20
         beq done
-@pitch: lda (p),y
+@pitch: lda rec,y
         iny
         sta vnlo,x
         txa
         bne done
-        lda (p),y
+        lda rec,y
         iny
         sta vnhi
 done:   lda vref,x
@@ -254,8 +271,9 @@ done:   lda vref,x
         adc #0
         sta vhi,x
         bne voice_next
-vjump:  cmp #$c0
-        beq vgo
+vjump:  cmp #$e0
+        bcs vfar
+        cmp #$c0
         bcs vend
         and #$3f
         sta vref,x
@@ -265,13 +283,13 @@ vjump:  cmp #$c0
         lda p+1
         adc #0
         sta vrhi,x
-vgo:      lda (p),y
-        pha
-        iny
-        lda (p),y
-        sta p+1
-        pla
+        bne vgo                 ; (always)
+vfar:   and #$1f                ; it goes on in another bank
+        sta vbank,x
+vgo:    lda rec+1
         sta p
+        lda rec+2
+        sta p+1
         jmp read
 vend:   lda #0
         sta vhi,x

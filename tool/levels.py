@@ -8,8 +8,17 @@ def word(r, a):
     return r[a] | r[a + 1] << 8
 
 
+SHIP = 0x8E6C, 79, 23           # level 3: the giant ship, its width and height
+
+
 def build_map(r, n):
     m = bytearray(ROWS * COLS)
+    if n == 3:                          # rows 0-18 of the ship in column 40, the others in column 140 (only to make the strips)
+        a, w, h = SHIP
+        for y in range(h):
+            i = y % ROWS * COLS + 40 + 100 * (y // ROWS)
+            m[i:i + w] = r[a + y * w:a + y * w + w]
+        return m
     p = word(r, 0x13aa + n * 2 - 2)
     while r[p] != 0xFF:
         b = r[p] & 127
@@ -39,12 +48,12 @@ def uses3(d):
     return any(b >> q & 3 == 3 for b in d for q in (0, 2, 4, 6))
 
 
-def level_chars(base, r):
+def level_chars(base, r, n=0):
     """256 chars: 192 of the level + 64 common ones; and the third colour of each (None = not used)"""
     ch, col = [], []
     for c in range(256):
         d = r[0x86ac + c * 8:][:8] if c < 192 else base[0x8c53 + (c - 192) * 8:][:8]
-        k = r[0x8cac + c] & 15
+        k = r[0x8cac + c] & 15 if n != 3 else 9
         ch.append(convert_char(d, k))
         col.append(k & 7 if uses3(ch[-1]) else None)
     return ch, col
