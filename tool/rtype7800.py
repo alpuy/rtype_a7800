@@ -1,9 +1,9 @@
 """R-Type (C64) -> Atari 7800
 
-  python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78 [--assemble]
-  python3 tool/rtype7800.py --msx R-Type_C64_EN.zip R-Type_MSX.zip rtype.a78       (drawings and colours of the MSX)
+  python3 tool/rtype7800.py R-Type_C64_EN.zip rtype.a78 [--assemble] [--c64-palette]
 
 --assemble builds src/game.s again (needs ca65/ld65); otherwise tool/engine.json is used.
+--c64-palette keeps the colours of the C64; without it they have the shades of the MSX.
 """
 import json
 import os
@@ -14,7 +14,6 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 import charanim
 import gamecode
-import msx
 import gfx
 import levels
 import pokey
@@ -27,7 +26,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'src')
 ENGINE = os.path.join(HERE, 'engine.json')
 LEVELS = (1, 2, 3, 4, 5, 6, 7, 8)
-NTSC = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]   # nearest colours
+# colours of the 7800 for the 16 of the C64. By default each one has the shade of the same colour in the palette of the MSX (brown
+# and the two darker greys, that the MSX has not, keep their brightness); --c64-palette gives the nearest to the C64
+NTSC = [0x00, 0x0F, 0x37, 0xAA, 0x58, 0xC8, 0x86, 0xFD, 0x3A, 0xF7, 0x39, 0x05, 0x08, 0xCA, 0x78, 0x0C]
+NTSC_C64 = [0x00, 0x0F, 0x44, 0xA9, 0x55, 0xC7, 0x73, 0xEC, 0x35, 0x12, 0x47, 0x04, 0x06, 0xCB, 0x76, 0x09]
 ENTRY = dict(GAMEOVER=0xF040, SOUND=0xF043, MUSIC=0xF046, BOSSCOL=0xF049, DESTROY=0xF04C, CREATE=0xF04F, FORCEROW=0xF052, NEXT=0xDE2B, CHARS=0xDE31, RESUME=0xDE37)
 # entry points of the original code: jump tables at the start of every section
 JUMPS = dict(F=[0x14ff, 0x1425, 0x0cd5, 0x17fb, 0x32cd, 0x33a5, 0x116c, 0x1ff1, 0x1980, 0x19f6, 0x1a30, 0x1a74, 0x1b61, 0x2498], A=[0x5902, 0x4fa8, 0x57cf], B=[0x3d74])
@@ -215,7 +217,7 @@ def level(args):
 
 
 def level1(args, fill):
-    base, r, rng, n, new_look = args
+    base, r, rng, n = args
     eng = json.load(open(ENGINE))
     end = max(b for a, b in rng if a >= 0xe000) if isinstance(rng[0], tuple) else rng[2][1]
     bg = gfx.background(r, base, n)
@@ -281,7 +283,7 @@ def level1(args, fill):
     C[0x2800:0x2800 + len(p.ram)] = p.ram
     C[0x2B00:0x2C00] = r[0x8d6c:0x8e6c]
     h = bytearray(0x60)
-    h[0:24] = msx.colours(bg['pals'], n) if new_look else bytes(NTSC[c] for q in bg['pals'] for c in q)
+    h[0:24] = bytes(NTSC[c] for q in bg['pals'] for c in q)
     h[24:40] = bytes(q << 5 for q in bg['spal'])
     h[40:56] = bytes(q << 5 for q in bg['gpal'])
     h[56], h[57] = r[0x13da + n - 1], r[0x13e2 + n - 1]
@@ -338,10 +340,8 @@ def level1(args, fill):
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
-    msxrom = None
-    if '--msx' in sys.argv and len(args) == 3:
-        with open(args.pop(1), 'rb') as f:
-            msxrom = msx.Rom(msx.unzip(f.read()))
+    if '--c64-palette' in sys.argv:
+        NTSC[:] = NTSC_C64
     if len(args) != 2:
         raise SystemExit(__doc__)
     only = [int(c) for c in os.environ.get('ONLY', '')] or LEVELS       # for quick tests
@@ -352,15 +352,11 @@ def main():
         assemble.level3 = base, imgs[3][0]
         assemble(program(base, imgs[1][0], 1, 3))
     eng = json.load(open(ENGINE))
-    plainimgs = imgs
-    if msxrom:                          # (the assembled engine does not depend on the drawings)
-        base = msx.common(msxrom, base)
-        imgs = {n: (msx.level(msxrom, imgs[n][0], n), *imgs[n][1:]) for n in imgs}
     rom = bytearray(0x80000)
     free = bytearray(0x80000)
     fixed, last = None, None
     with ProcessPoolExecutor() as ex:
-        for n, (b, f, info, un) in zip(only, ex.map(level, [(base, *imgs[n], n, bool(msxrom)) for n in only])):
+        for n, (b, f, info, un) in zip(only, ex.map(level, [(base, *imgs[n], n) for n in only])):
             print(info)
             z = 0xC000 if n == 8 else 0x10000
             rom[(n - 1) * 0x10000:(n - 1) * 0x10000 + z] = b[:z]
@@ -380,7 +376,7 @@ def main():
     code = bytes.fromhex(eng['code'])
     f[0x3040:0x4000] = code
     rom[0x7C000:0x80000] = f
-    sound(rom, free, [bytes(plainimgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']),
+    sound(rom, free, [bytes(imgs[n][0]) for n in LEVELS], bytes.fromhex(eng['sound']),
           unpack.level_image(files, 9, base)[0], bytes.fromhex(eng['screens']))
     h = bytearray(128)
     h[0] = 1

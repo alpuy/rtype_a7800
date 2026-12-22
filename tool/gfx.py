@@ -1,7 +1,6 @@
 """Graphics of the playable version: palettes, background strips for direct mode and sprite chunks."""
 from collections import Counter
 import itertools
-import random
 import charanim
 import levels
 from levels import ROWS, COLS, WIN, BLANK
@@ -455,7 +454,7 @@ def sprites(base, r, end, pages, common, new=(), n=0):
         for i in range(192):
             if get(0, i)[0]:
                 at.setdefault(get(0, i), []).append(i)
-        return [(j, i) for (h, l), a in at.items() for i in a for j in at.get((h, l + 3), [])
+        return [j for (h, l), a in at.items() for i in a for j in at.get((h, l + 3), [])
                 if not all(fits(get(k, i), get(k, j)) for k in (1, 2))]
     keep = {x for row in boss_rows(r) for s in row if s in every for x in chunks(every[s])}
     others = [x for x in c.at if isinstance(x, bytes) and any(x) and x not in keep]
@@ -468,29 +467,18 @@ def sprites(base, r, end, pages, common, new=(), n=0):
             if v in (a, b):
                 tab[k], tab[k + 576] = b if v == a else a
     bad = clashes()
-    dice = random.Random(1)
-    for _ in range(200):
-        if not bad:
-            break
-        # either of the two may move (one can be a drawing that all the levels share)
-        xs = [x for i in bad[0] for x, a in c.at.items() if a == get(0, i)[::-1]]
-        swaps = list(itertools.product(xs, others))
-        for x, y in swaps:
+    while bad:
+        h, l = get(0, bad[0])
+        x = next((x for x, a in c.at.items() if a == (l, h)), None)
+        for y in others if x else []:
             swap(x, y)
             now = clashes()
             if len(now) < len(bad):
                 break
             swap(x, y)
-        else:                           # none is enough: one that is not worse, and again
-            x, y = dice.choice(swaps)
-            swap(x, y)
-            now = clashes()
-            if len(now) > len(bad):
-                swap(x, y)
-                continue
+        else:
+            raise AssertionError('drawing %x would be joined to a wrong one' % (bad[0] + 64))
         bad = now
-    if bad:
-        raise AssertionError('drawing %x would be joined to a wrong one' % (bad[0][0] + 64))
     for s in range(0xAC, 0xBE) if n == 4 else []:
         for k in range(3):
             v = get(k, s - 0x40)
